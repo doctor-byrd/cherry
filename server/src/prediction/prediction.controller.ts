@@ -13,6 +13,7 @@ import { JwtAuthGuard } from '../auth/jwt.guard';
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { PredictionMarketService } from './prediction.service';
+import { ComboService } from './combo.service';
 import {
   MarketOutcome,
   PredictionMarket,
@@ -20,7 +21,12 @@ import {
   UserRoles,
   CreateMarketDto, 
   ResolveMarketDto, 
-  TradeSharesDto
+  TradeSharesDto,
+  CreateComboDto,
+  ComboPurchaseResult,
+  ComboSellResult,
+  ComboQuote,
+  ComboStatus,
 } from '@project/shared-types';
 
 /** Request shape populated by JwtStrategy.validate() */
@@ -30,7 +36,10 @@ interface AuthenticatedRequest {
 
 @Controller('prediction')
 export class PredictionController {
-  constructor(private readonly predictionService: PredictionMarketService) {}
+  constructor(
+    private readonly predictionService: PredictionMarketService,
+    private readonly comboService: ComboService,
+) {}
 
   // ---------- Public market data ----------
 
@@ -133,5 +142,61 @@ export class PredictionController {
   @Roles(UserRoles.ADMIN)
   processPayouts(@Param('id', ParseUUIDPipe) id: string) {
     return this.predictionService.processPayouts(id);
+  }
+
+  // ---------- Combos / Parlays (authenticated) ----------
+
+  @Post('combos')
+  @UseGuards(JwtAuthGuard)
+  purchaseCombo(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: CreateComboDto,
+  ): Promise<ComboPurchaseResult> {
+    return this.comboService.purchaseCombo(req.user.userId, {
+      legs: dto.legs.map((l) => ({ marketId: l.marketId, outcome: l.outcome as MarketOutcome })),
+      stake: dto.stake,
+    });
+  }
+
+  @Get('combos/mine')
+  @UseGuards(JwtAuthGuard)
+  listMyCombos(
+    @Req() req: AuthenticatedRequest,
+    @Query('status') status?: ComboStatus,
+  ) {
+    return this.comboService.getUserCombos(req.user.userId, status);
+  }
+
+  @Get('combos/:id')
+  getCombo(@Param('id', ParseUUIDPipe) id: string) {
+    return this.comboService.getCombo(id);
+  }
+
+  @Get('combos/:id/legs')
+  getComboLegs(@Param('id', ParseUUIDPipe) id: string) {
+    return this.comboService.getComboLegs(id);
+  }
+
+  @Get('combos/:id/quote')
+  getComboQuote(@Param('id', ParseUUIDPipe) id: string): Promise<ComboQuote> {
+    return this.comboService.getComboQuote(id);
+  }
+
+  @Post('combos/:id/sell')
+  @UseGuards(JwtAuthGuard)
+  sellCombo(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<ComboSellResult> {
+    return this.comboService.sellCombo(req.user.userId, id);
+  }
+
+  // ---------- Combo admin operations ----------
+
+  @Post('combos/settle-pending')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRoles.ADMIN)
+  settlePendingCombos() {
+    return this.comboService.settleAllPending();
   }
 }

@@ -13,10 +13,16 @@ import {
   MaxLength,
   MinLength,
   IsISO8601,
-  
+  IsArray,
+  IsUUID,
+  ArrayMinSize,
+  ArrayMaxSize,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { PartialType } from '@nestjs/mapped-types';
-import { AssetCategory, AssetVisibility, UserRoles, IAssetMetadata, MarketOutcome } from './shared-types';
+import { MAX_COMBO_LEGS } from './shared-database';
+import { AssetCategory, AssetVisibility, UserRoles, IAssetMetadata, MarketOutcome, ComboLegSpec } from './shared-types';
 
 export class CreateUserDto {
   @IsString()
@@ -249,4 +255,52 @@ export class TradeSharesDto {
 export class ResolveMarketDto {
   @IsIn(Object.values(MarketOutcome))
   outcome: MarketOutcome;
+}
+
+// ===================================================================
+// COMBO (PARLAY) DTOS
+// ===================================================================
+
+/**
+ * A single leg of a combo ticket. Each leg must reference a distinct
+ * open binary market and the outcome selected on that market.
+ */
+export class ComboLegSpecDto implements ComboLegSpec {
+  @IsUUID()
+  marketId: string;
+
+  @IsIn(Object.values(MarketOutcome))
+  outcome: MarketOutcome;
+}
+
+/**
+ * Request DTO for purchasing a combo (parlay) ticket across multiple
+ * distinct binary markets. The stake is debited up-front; the ticket's
+ * potential payout is stake / product-of-selected-prices.
+ */
+export class CreateComboDto {
+  @IsArray()
+  @ArrayMinSize(2)
+  @ArrayMaxSize(MAX_COMBO_LEGS)
+  @ValidateNested({ each: true })
+  @Type(() => ComboLegSpecDto)
+  legs: ComboLegSpecDto[];
+
+  /** Decimal string, e.g. "10.50" — must parse to a positive value */
+  @IsString()
+  @Matches(/^\d+(\.\d{1,18})?$/, { message: 'stake must be a positive decimal string' })
+  stake: string;
+}
+
+/**
+ * Request DTO for selling back (cashing out) an open combo position.
+ * Cash-out is only permitted while every leg remains unresolved.
+ */
+export class SellComboDto {
+  /** Reserved for partial cash-outs in a future iteration; must be omitted/100 for now. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  percent?: number;
 }

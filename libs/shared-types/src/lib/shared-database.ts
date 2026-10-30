@@ -1,6 +1,5 @@
-import { UserRoles, AssetCategory, AssetVisibility, TransactionType, DepositStatus, WithdrawalStatus, MarketOutcome, GameSessionStatus } from "./shared-types";
-import { Column, CreateDateColumn, DeleteDateColumn, Entity, PrimaryGeneratedColumn, UpdateDateColumn, ManyToOne, PrimaryColumn, OneToOne, JoinColumn, Index } from "typeorm";
-
+import { UserRoles, AssetCategory, AssetVisibility, TransactionType, DepositStatus, WithdrawalStatus, MarketOutcome, GameSessionStatus, ComboStatus, ComboLegStatus } from "./shared-types";
+import { Column, CreateDateColumn, DeleteDateColumn, Entity, PrimaryGeneratedColumn, UpdateDateColumn, ManyToOne, PrimaryColumn, OneToOne, OneToMany, JoinColumn, Index } from "typeorm";
 // ============================================================================
 // BASE ENTITIES
 // ============================================================================
@@ -236,6 +235,83 @@ export class PredictionPayout extends ImmutableBaseEntity {
   @Column({ name: 'user_id' }) userId: string;
   @Column({ type: 'numeric', precision: 40, scale: 18 }) amount: string;
   @Column({ type: 'enum', enum: MarketOutcome }) outcome: MarketOutcome;
+}
+
+// ─── PREDICTION COMBOS (PARLAYS) ─────────────────────────────────────────────
+
+/** Maximum number of legs allowed on a single combo ticket. */
+export const MAX_COMBO_LEGS = 6;
+
+@Entity({ name: 'combos' })
+@Index('idx_combos_user_status', ['userId', 'status'])
+export class Combo extends BaseEntity {
+  @Column({ name: 'user_id', type: 'uuid' }) userId: string;              // FK -> users.id
+  @ManyToOne(() => User, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'user_id' }) user: User;
+
+  @Column({ type: 'varchar', length: 20, enum: ComboStatus, default: ComboStatus.OPEN })
+  status: ComboStatus | string;
+
+  /** Up-front cost paid by the bettor (decimal string). */
+  @Column({ type: 'numeric', precision: 40, scale: 18 }) stake: string;
+
+  /** Product of the selected-outcome LMSR prices at ticket creation (0..1). */
+  @Column({ name: 'entry_price', type: 'numeric', precision: 40, scale: 18 }) entryPrice: string;
+
+  /** Gross payout if every leg wins: stake / entryPrice (before fee). */
+  @Column({ name: 'potential_payout', type: 'numeric', precision: 40, scale: 18 }) potentialPayout: string;
+
+  /** Platform fee basis points captured from the deepest-fee leg at creation. */
+  @Column({ name: 'fee_basis_points', type: 'int', default: 30 }) feeBasisPoints: number;
+
+  /** Fee charged against the gross payout at settlement time. */
+  @Column({ name: 'settlement_fee', type: 'numeric', precision: 40, scale: 18, default: '0' }) settlementFee: string;
+
+  /** Actual amount credited at settlement (payout, refund, or '0'). */
+  @Column({ type: 'numeric', precision: 40, scale: 18, default: '0' }) payout: string;
+
+  /** True once the payout/refund has been ledgered to the user balance. */
+  @Column({ type: 'boolean', default: false }) claimed: boolean;
+
+  /** Live cash-out value recorded when the ticket is sold back; '0' if never sold. */
+  @Column({ name: 'cash_out_value', type: 'numeric', precision: 40, scale: 18, default: '0' }) cashOutValue: string;
+
+  @Column({ name: 'settled_at', type: 'timestamptz', nullable: true }) settledAt: Date | null;
+
+  @OneToMany(() => ComboLeg, (leg) => leg.combo, { cascade: true })
+  legs: ComboLeg[];
+}
+
+@Entity({ name: 'combo_legs' })
+@Index('idx_combo_legs_combo', ['comboId'])
+@Index('idx_combo_legs_market', ['marketId'])
+export class ComboLeg extends ImmutableBaseEntity {
+  @Column({ name: 'combo_id', type: 'uuid' }) comboId: string;            // FK -> combos.id
+  @ManyToOne(() => Combo, (c) => c.legs, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'combo_id' }) combo: Combo;
+
+  @Column({ name: 'market_id', type: 'uuid' }) marketId: string;          // FK -> markets.id
+  @ManyToOne(() => PredictionMarket, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'market_id' }) market: PredictionMarket;
+
+  @Column({ type: 'enum', enum: MarketOutcome }) outcome: MarketOutcome;  // selection
+
+  /** Price of the selected outcome captured at ticket creation. */
+  @Column({ name: 'selection_price', type: 'numeric', precision: 40, scale: 18 }) selectionPrice: string;
+
+  @Column({ type: 'varchar', length: 20, enum: ComboLegStatus, default: ComboLegStatus.OPEN })
+  status: ComboLegStatus | string;
+}
+
+@Entity({ name: 'combo_positions' })   // one row per user's open/settled ticket holding
+@Index('idx_combo_positions_user', ['userId'])
+export class ComboPosition {
+  @PrimaryColumn({ name: 'user_id', type: 'uuid' }) userId: string;
+  @PrimaryColumn({ name: 'combo_id', type: 'uuid' }) comboId: string;
+  @ManyToOne(() => User, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'user_id' }) user: User;
+  @ManyToOne(() => Combo, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'combo_id' }) combo: Combo;
+  @Column({ type: 'boolean', default: false }) claimed: boolean;          // mirrors Combo.claimed for batch queries
+  @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+  @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
 }
 
 @Entity({ name: 'evm_events' })           // chain cursor / crash recovery

@@ -23,6 +23,7 @@ import { BullModule } from '@nestjs/bullmq';
   exports: [
     EncryptionService,
     SystemConfigService,
+    NotificationGateway,
   ]
 })
 export class CoreModule {}

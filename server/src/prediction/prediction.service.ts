@@ -21,6 +21,7 @@ import {
   UserBalance,
   UserRoles,
 } from '@project/shared-types';
+import { ComboService } from './combo.service';
 
 @Injectable()
 export class PredictionMarketService {
@@ -28,6 +29,7 @@ export class PredictionMarketService {
 
   constructor(
     private readonly dataSource: DataSource,
+    private readonly comboService: ComboService,
   ) {}
 
   // ---------- Market Creation (admin) ----------
@@ -263,6 +265,13 @@ export class PredictionMarketService {
       resolvedOutcome: outcome,
     });
     const resolved = await this.getMarket(marketId);
+
+    // Event-driven combo settlement: transition any OPEN parlay tickets that contain a leg on this market (payouts compound, losses void, refunds on cancelled legs).
+    try {
+      await this.comboService.settleCombosForMarket(marketId, outcome);
+    } catch (err: any) {
+      this.logger.error(`Combo settlement failed for market ${marketId}: ${err.message}`);
+    }
 
     this.logger.log(`Market ${marketId} resolved as ${outcome}`);
     return resolved;

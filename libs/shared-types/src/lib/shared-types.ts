@@ -13,6 +13,9 @@ export enum TransactionType {
   FEE = 'fee',
   PREDICTION_TRADE = 'prediction_trade', 
   PREDICTION_PAYOUT = 'prediction_payout',
+  COMBO_TRADE = 'combo_trade',
+  COMBO_PAYOUT = 'combo_payout',
+  COMBO_REFUND = 'combo_refund',
   ADMIN_ADJUSTMENT = 'admin_adjustment',
   GAME_BUYIN = 'game_buyin', 
   GAME_PAYOUT = 'game_payout', 
@@ -39,6 +42,42 @@ export enum WithdrawalStatus{
 export enum MarketOutcome   { 
   YES='YES', 
   NO='NO' 
+}
+
+/**
+ * Lifecycle status of a Combo (Parlay) ticket.
+ *  OPEN      - All legs unresolved, actively priced via LMSR compounded odds.
+ *  WON       - Every leg resolved in favor of the selected outcome. Payout claimable.
+ *  LOST      - At least one leg resolved against the selected outcome. Stake forfeited.
+ *  VOID      - A leg was cancelled/expired without resolution; stake refunded to the user.
+ *  SETTLED   - Payout (or refund) has been credited to the user's balance.
+ */
+export enum ComboStatus {
+  OPEN = 'open',
+  WON = 'won',
+  LOST = 'lost',
+  VOID = 'void',
+  SETTLED = 'settled',
+}
+
+/**
+ * Lifecycle status of an individual ComboLeg inside its parent ticket.
+ */
+export enum ComboLegStatus {
+  OPEN = 'open',
+  WON = 'won',
+  LOST = 'lost',
+  VOID = 'void',
+}
+
+/**
+ * WebSocket event names emitted by the prediction service for combo updates.
+ */
+export enum ComboEvents {
+  CREATED = 'combo.created',
+  PRICED = 'combo.priced',
+  STATUS_CHANGED = 'combo.status_changed',
+  SETTLED = 'combo.settled',
 }
 
 export enum GameSessionStatus { 
@@ -148,5 +187,67 @@ export interface TradeResult {
   netCredit?: string;     // sell only
   newYesShares?: string;  // buy only
   newNoShares?: string;   // buy only
+  newBalance: string;
+}
+
+// ============================================================================
+// COMBO (PARLAY) TYPES
+// ============================================================================
+
+/** A single leg requested at combo creation time. */
+export interface ComboLegSpec {
+  marketId: string;
+  outcome: MarketOutcome;
+}
+
+/** Data required to open a new combo ticket. */
+export interface CreateComboData {
+  legs: ComboLegSpec[];       // 2..MAX_COMBO_LEGS distinct markets
+  stake: string;              // decimal string, e.g. "10.50"
+}
+
+/** Live pricing snapshot of a combo ticket derived from current LMSR prices. */
+export interface ComboQuote {
+  comboId: string;
+  stake: string;
+  entryPrice: string;         // probability-weighted price of the parlay (0..1 per $1 payout)
+  potentialPayout: string;    // stake / entryPrice (gross, before fee)
+  impliedOdds: string;        // (1 - entryPrice) / entryPrice
+  fee: string;
+  legs: Array<{
+    marketId: string;
+    title: string;
+    outcome: MarketOutcome;
+    status: ComboLegStatus;
+    selectionPrice: string;   // price of selected outcome captured at ticket creation
+    currentPrice: string;     // live price of selected outcome
+  }>;
+}
+
+/** Result returned when a combo is purchased. */
+export interface ComboPurchaseResult {
+  comboId: string;
+  cost: string;               // stake paid up-front
+  fee: string;
+  entryPrice: string;
+  potentialPayout: string;
+  newBalance: string;
+}
+
+/** Result returned when a combo position is sold back / cashed out. */
+export interface ComboSellResult {
+  comboId: string;
+  credit: string;             // gross cash-out value at current prices
+  fee: string;
+  netCredit: string;
+  newBalance: string;
+}
+
+/** Result returned when a combo settles and pays out (or void-refunds). */
+export interface ComboSettlementResult {
+  comboId: string;
+  userId: string;
+  status: ComboStatus;
+  amount: string;             // credited amount (payout or refund); '0' when lost
   newBalance: string;
 }
