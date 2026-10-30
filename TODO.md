@@ -1,7 +1,8 @@
 Priority
     - Need to determine which entities (if any) should still be migrated from the `old-schema.js` for new version of the application
     - Migrate legacy services in `archive` directory into the new server app
-    - New EVM service should use simply store chain and stablecoin information in the database using the existing system config service
+    - blockchain module should contain the EVM (to be renamed ethereum service), deposit service, and withdrawal service
+    - New blockchain service should use simply store chain and stablecoin information in the database using the existing system config service
 
 Non-Priority
     - Could use `react-qr-code` library to generate a QR code for EVM wallet addresses
