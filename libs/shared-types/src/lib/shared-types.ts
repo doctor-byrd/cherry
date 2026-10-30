@@ -7,6 +7,58 @@ export enum UserRoles {
   ADMIN = 'admin',
 }
 
+export enum TransactionType {
+  DEPOSIT = 'deposit', 
+  WITHDRAWAL = 'withdrawal', 
+  FEE = 'fee',
+  PREDICTION_TRADE = 'prediction_trade', 
+  PREDICTION_PAYOUT = 'prediction_payout',
+  ADMIN_ADJUSTMENT = 'admin_adjustment',
+  GAME_BUYIN = 'game_buyin', 
+  GAME_PAYOUT = 'game_payout', 
+  GAME_REFUND = 'game_refund',
+  TOURNAMENT_PRIZE = 'tournament_prize', 
+  SLOT_BET = 'slot_bet', 
+  SLOT_WIN = 'slot_win', 
+  JACKPOT_CONTRIBUTION = 'jackpot_contribution', 
+  JACKPOT_WIN = 'jackpot_win'
+}
+
+export enum DepositStatus   { 
+  PENDING='pending', 
+  CONFIRMED='confirmed', 
+  FAILED='failed' 
+}
+
+export enum WithdrawalStatus{ 
+  PENDING='pending', 
+  PROCESSING='processing', 
+  COMPLETED='completed', 
+  FAILED='failed' 
+}
+export enum MarketOutcome   { 
+  YES='YES', 
+  NO='NO' 
+}
+
+export enum GameSessionStatus { 
+  WAITING='waiting', 
+  ACTIVE='active', 
+  FINISHED='finished', 
+  CANCELLED='cancelled' 
+}
+
+export enum GameKind { 
+  CASH_GAME='cash_game', 
+  TOURNAMENT='tournament' 
+}
+
+export enum SlotGameStatus { 
+  IDLE='idle', 
+  SPINNING='spinning', 
+  FREE_SPINS='free_spins', 
+  AWARDED='awarded' 
+}
 
 // Define core job actions
 export enum CoreJobActions {
@@ -76,4 +128,25 @@ export interface IAssetMetadata {
   tags?: Record<string, unknown>;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface CreateMarketData {
+  title: string;
+  description?: string;
+  category?: string;
+  resolutionSource?: string;
+  expiresAt: Date | string;
+  liquidityParameterB?: string;   // defaults to '250'
+  feeBasisPoints?: number;        // defaults to 30
+}
+
+export interface TradeResult {
+  cost?: string;          // buy only
+  credit?: string;        // sell only
+  fee: string;
+  totalPaid?: string;     // buy only
+  netCredit?: string;     // sell only
+  newYesShares?: string;  // buy only
+  newNoShares?: string;   // buy only
+  newBalance: string;
 }
