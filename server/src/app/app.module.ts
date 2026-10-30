@@ -14,6 +14,7 @@ import { AuthModule } from '../auth/auth.module';
 import { UsersModule } from '../users/users.module';
 import { CoreModule } from '../core/core.module';
 import { StorageModule } from '../storage/storage.module';
+import { PredictionModule } from '../prediction/prediction.module';
 import { DatabaseOptions, RateLimitDefaultOptions } from '../common/general';
 import { CoreJobActions } from '@project/shared-types';
 
@@ -54,6 +55,7 @@ import { CoreJobActions } from '@project/shared-types';
     AuthModule,
     CoreModule,
     StorageModule,
+    PredictionModule,
   ],
   controllers: [AppController],
   providers: [

@@ -1,15 +1,22 @@
 import {
   IsEmail,
   IsEnum,
+  IsIn,
+  IsInt,
   IsOptional,
   IsNotEmpty,
   IsString,
   Matches,
+  Min,
+  Max,
+  Length,
   MaxLength,
-  MinLength
+  MinLength,
+  IsISO8601,
+  
 } from 'class-validator';
 import { PartialType } from '@nestjs/mapped-types';
-import { AssetCategory, AssetVisibility, UserRoles, IAssetMetadata } from './shared-types';
+import { AssetCategory, AssetVisibility, UserRoles, IAssetMetadata, MarketOutcome } from './shared-types';
 
 export class CreateUserDto {
   @IsString()
@@ -192,4 +199,54 @@ export class SystemConfigResponseDto {
   description?: string;
   updatedBy?: string;
   updatedAt: Date;
+}
+
+/**
+ * Payload for admin market creation. Mirrors the `CreateMarketData`
+ * interface from @project/shared-types with validation decorators added.
+ */
+export class CreateMarketDto {
+  @IsString()
+  @Length(3, 200)
+  title: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 5000)
+  description?: string;
+
+  @IsOptional()
+  @IsString()
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  resolutionSource?: string;
+
+  @IsISO8601()
+  expiresAt: string;
+
+  @IsOptional()
+  @IsString()
+  liquidityParameterB?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  feeBasisPoints?: number;
+}
+
+export class TradeSharesDto {
+  @IsIn(Object.values(MarketOutcome))
+  outcome: MarketOutcome;
+
+  /** Decimal string or number, e.g. "12.5" — must parse to a positive value */
+  @IsString()
+  quantity: string;
+}
+
+export class ResolveMarketDto {
+  @IsIn(Object.values(MarketOutcome))
+  outcome: MarketOutcome;
 }

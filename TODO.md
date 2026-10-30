@@ -1,7 +1,6 @@
 Priority
-    - Add controller to prediction module
-    - Need to send updates in prediction service over websocket to client
     - Expand prediction market to support "combos" (similar to the combo system of PolyMarket or Kalshi)
+    - Need to send updates in prediction service over websocket to client
     - Need to determine which entities (if any) should still be migrated from the `old-schema.js` for new version of the application
     - Migrate legacy services in `archive` directory into the new server app
     - New EVM service should use simply store chain and stablecoin information in the database using the existing system config service
