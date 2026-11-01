@@ -120,3 +120,9 @@ Rollout plan
     Wire shell ↔ engine events; verify full loop (spin → stops → payline anim → win tiers → free spins → bonus pick → autoplay).
     Add second minimal theme config to validate genericity; archive original file untouched.
 
+### DEVELOPER NOTES
+
+Most of the above implementation is already in place, what is needed right now is to: 
+-   Wire in the `howler.js` and `GSAP` libraries within the test slot machine game (they need to be available for use, the test slot machine game does not need to play audio but should be easy to add for other slot games.)
+-   Ensure that the exact animation flow from the original game is replicated (i.e. reel spinning should match PlayCanvas implementation properly)
+-   Replace the nomenclature from "Butterflies" to something generic like "Floating Particles", the Floating Particles should be configurable so that they can be turned on or off. 
