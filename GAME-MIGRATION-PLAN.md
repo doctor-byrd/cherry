@@ -6,9 +6,9 @@ Nx workspace (nx.json, tsconfig.base.json) with four projects:
     server/ — NestJS (TypeORM, BullMQ, Socket.IO, JWT…), server-e2e/, infra/ (docker-compose: Postgres+pgvector, Redis/FalkorDB, object storage).
     mobile/ — Expo RN app.
     libs/shared-types/ — shared enums incl. TransactionType.SLOT_BET / SLOT_WIN / JACKPOT_* — slot play is already anticipated in the money model.
-    archive/ — legacy artifacts: lucy-charms-playcanvas-script.js (3,258 lines minified PlayCanvas), old-schema.js, old EVM/deposit/withdrawal services.
+    archive/ — legacy artifacts: lucky-charms-playcanvas-script.js (3,258 lines minified PlayCanvas), old-schema.js, old EVM/deposit/withdrawal services.
 
-First priority TODO: "Convert lucy-charms-playcanvas-script.js from PlayCanvas to only use Three.js, ideally make this a generic slot game."
+First priority TODO: "Convert lucky-charms-playcanvas-script.js from PlayCanvas to only use Three.js, ideally make this a generic slot game."
 Legacy script analysis (from de-minified inspection)
 The file bundles 16 pc.createScript classes:
 Layer
@@ -56,7 +56,7 @@ Why a lib? The reel-strip/payline math must be reusable by the mobile app and ev
 A. libs/slot-core — generic game core
 Generate via npx nx g @nx/js:library slot-core --directory=libs/slot-core --bundler=none, then port:
 
-    GameConfig (JSON) replaces all hard-coded Lucy Charms constants:
+    GameConfig (JSON) replaces all hard-coded lucky Charms constants:
 
 ts
    interface SlotGameConfig {
@@ -69,7 +69,7 @@ ts
      bets: number[]; linesBetMultiplier: number;            // [1,5,10,20,50,100] × 20
      rtpTarget?: number;                                    // new: enables calibration
    }
-   export const lucyCharms: SlotGameConfig = …              // first "theme pack"
+   export const luckyCharms: SlotGameConfig = …              // first "theme pack"
 
     Pure functions replacing the spaghetti: evaluateSpin(config, stopPositions): SpinResult — replaces the nested-ternary checkForPayouts ladder with a clean left-to-right consecutive-match scan per payline (skip-wild, cap-at-scatter semantics preserved); spinOnce(rng) picks stop positions from strips (replaces pc.math.random with an injectable Rng so the server can seed it later).
     FSM replacing frame-counter orchestration (doSpin.update magic numbers 200/220/…): explicit states IDLE → WIND_UP → SPINNING → REEL_STOP(n) → PAYLINE_ANIM → WIN_PRESENTATION → IDLE driven by elapsed seconds, emitting typed events (spin.started, reel.stopped, win.calculated, feature.freeSpinsAwarded) on a tiny internal emitter — direct analogue of the PlayCanvas app.fire/on bus but decoupled from any scene graph.
@@ -111,7 +111,7 @@ Howler.js or plain HTMLAudioElement keyed by the same names ("Reel Start", "Win 
 pc.Application.tween
 	
 GSAP
-Deliverables: <SlotMachine config={lucyCharms} /> story in Storybook (nx storybook web), driven entirely by props + engine events — swapping lucyCharms for another JSON theme proves genericity.
+Deliverables: <SlotMachine config={luckyCharms} /> story in Storybook (nx storybook web), driven entirely by props + engine events — swapping luckyCharms for another JSON theme proves genericity.
 C. Server hooks (deferred, cheap later)
 POST /games/slot/spin returning seeded SpinResult using the same slot-core lib; balance writes via existing transaction types. Out of scope for this TODO but the library boundary makes it a drop-in.
 Rollout plan
