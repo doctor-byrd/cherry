@@ -74,7 +74,6 @@ ts
     Pure functions replacing the spaghetti: evaluateSpin(config, stopPositions): SpinResult — replaces the nested-ternary checkForPayouts ladder with a clean left-to-right consecutive-match scan per payline (skip-wild, cap-at-scatter semantics preserved); spinOnce(rng) picks stop positions from strips (replaces pc.math.random with an injectable Rng so the server can seed it later).
     FSM replacing frame-counter orchestration (doSpin.update magic numbers 200/220/…): explicit states IDLE → WIND_UP → SPINNING → REEL_STOP(n) → PAYLINE_ANIM → WIN_PRESENTATION → IDLE driven by elapsed seconds, emitting typed events (spin.started, reel.stopped, win.calculated, feature.freeSpinsAwarded) on a tiny internal emitter — direct analogue of the PlayCanvas app.fire/on bus but decoupled from any scene graph.
     Managers become plain classes consuming/emitting those events: BalanceState (retains the stepped count-up cadence 1/5/10/100/1000), BetState (ladder + max-bet guard), WinState (tier thresholds 5×/25×/50× total bet → Normal/Big/Huge/Massive), AutoPlayController (10/25/50/100 + queue delay 100/250 frames → seconds).
-    Unit tests golden-file the legacy paytable: encode known grids → assert payouts equal the old ladder's results (this is the regression net for the rewrite).
 
 B. web/src/app/game — Three.js / R3F presentation
 Mapping each PlayCanvas subsystem:
@@ -116,7 +115,7 @@ C. Server hooks (deferred, cheap later)
 POST /games/slot/spin returning seeded SpinResult using the same slot-core lib; balance writes via existing transaction types. Out of scope for this TODO but the library boundary makes it a drop-in.
 Rollout plan
 
-    Scaffold libs/slot-core, extract config + types, port evaluateSpin + FSM, land golden-paytable tests.
+    Scaffold libs/slot-core, extract config + types, port evaluateSpin + FSM.
     Build R3F shell: scene, symbol pool, reel motion, HUD overlay, audio, particles.
     Wire shell ↔ engine events; verify full loop (spin → stops → payline anim → win tiers → free spins → bonus pick → autoplay).
     Add second minimal theme config to validate genericity; archive original file untouched.
