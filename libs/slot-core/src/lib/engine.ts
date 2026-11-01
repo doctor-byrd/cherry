@@ -111,6 +111,13 @@ export class SlotEngine {
     this.emit('state.changed', prev, next);
   }
 
+  /**
+   * Legacy `checkForPayouts` resets `bonus_game_earned` at the start of every
+   * new spin (script line ~2153). Free spins that trigger while a bonus is
+   * pending are banked and awarded once the bonus pick-game completes.
+   */
+  private pendingFreeSpins = 0;
+
   private setTimer(name: string, seconds: number): void {
     this.timers.set(name, seconds);
   }
@@ -187,6 +194,12 @@ export class SlotEngine {
     this.balance.credit(amount);
     this.emit('balance.changed', this.balance.balance);
     this.win.setWin(amount, 'big');
+    // Release any free spins banked during the bonus-triggering spin.
+    if (this.pendingFreeSpins > 0) {
+      this.freeSpinsLeft += this.pendingFreeSpins;
+      this.pendingFreeSpins = 0;
+      this.emit('feature.freeSpinsAwarded', this.freeSpinsLeft);
+    }
     this.beginPresentationOrFinish();
   }
 
@@ -305,6 +318,10 @@ export class SlotEngine {
 
     // Feature priority mirrors legacy: bonus pick-game interrupts, then free spins.
     if (r.bonusGameAwarded && this.config.features.bonusGame) {
+      // Bank any simultaneous free-spin award; legacy pays line wins first, then enters the pick-game (free spins resume after it completes).
+      if (r.freeSpinsAwarded > 0 && this.config.features.freeSpins) {
+        this.pendingFreeSpins += r.freeSpinsAwarded;
+      }
       this.emit('feature.bonusGameStarted', r.bonusPayline);
       this.setState('BONUS_GAME');
       return;

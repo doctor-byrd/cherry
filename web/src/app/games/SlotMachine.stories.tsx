@@ -6,13 +6,12 @@
  *
  * Run with: npx nx storybook web  →  Web/Game/SlotMachine
  */
-import React from 'react';
 import type { Meta, StoryObj } from '@storybook/react';
 import { SlotMachine } from './SlotMachine';
 import { luckyCharms, classicThreeReeler } from '@project/slot-core';
 
 const meta: Meta<typeof SlotMachine> = {
-  title: 'Web/Game/SlotMachine',
+  title: 'Web/Games/SlotMachine',
   component: SlotMachine,
   parameters: { layout: 'fullscreen' },
   tags: ['autodocs'],

@@ -38,63 +38,57 @@ export function readPayline(grid: Grid, paylineRows: number[]): SymbolId[] {
   return paylineRows.map((row, reel) => grid[reel][row]);
 }
 
-interface BestMatch {
+interface LineMatch {
   symbol: SymbolId;
   count: number;
 }
 
 /**
- * Find the best left-to-right consecutive match on a single line.
- * Returns null when no paying combination exists.
+ * Determine the effective base symbol and consecutive-run length of a line,
+ * replicating the legacy `checkForPayouts` ternary ladder exactly:
+ *  - The run extends while each cell equals the base symbol or the wild (9).
+ *  - A line starting with a wild takes the base symbol from the first
+ *    non-wild cell in the run (falling back to the last run cell).
+ *  - Scatters (10) never participate in on-line wins — they pay by count
+ *    anywhere on the grid instead (see `countScatters`).
  */
-function bestLineMatch(line: SymbolId[], config: SlotGameConfig): BestMatch | null {
-  const { wild } = config.specialSymbols;
-  const paySymbols = new Set(config.paytable.map((p) => p.symbol));
-
-  // Candidate base symbols: first non-wild on the line, plus every paying
-  // symbol (so an all-wild prefix can pay as the highest-value candidate).
-  const candidates: SymbolId[] = [];
-  for (const s of line) {
-    if (s !== wild && paySymbols.has(s)) {
-      candidates.push(s);
-      break;
-    }
+function lineRunMatch(line: SymbolId[], wild: SymbolId, scatter: SymbolId): LineMatch | null {
+  if (line.length === 0) return null;
+  let symbol: SymbolId;
+  let count = 0;
+  if (line[0] === wild) {
+    // Wild-led line: base symbol is the first non-wild inside the wild run.
+    let i = 0;
+    while (i < line.length && line[i] === wild) i++;
+    symbol = i < line.length ? line[i] : line[0];
+  } else {
+    symbol = line[0];
   }
-  for (const s of paySymbols) if (!candidates.includes(s)) candidates.push(s);
-
-  let best: BestMatch | null = null;
-  let bestMultiplier = 0;
-
-  for (const sym of candidates) {
-    // Count consecutive run from the left: sym or wild continues, anything else stops.
-    let count = 0;
-    let sawRealSym = false;
-    for (const cell of line) {
-      if (cell === sym) {
-        count++;
-        sawRealSym = true;
-      } else if (cell === wild) {
-        count++;
-      } else {
-        break;
-      }
-    }
-    // An all-wild run is credited to this symbol only if it beats other candidates;
-    // require at least one real symbol OR that the run starts with wilds (legacy parity).
-    if (count === 0) continue;
-    if (!sawRealSym && line[0] !== wild) continue;
-
-    const entry = [...config.paytable]
-      .filter((p) => p.symbol === sym && p.count <= count)
-      .sort((a, b) => b.count - a.count || b.multiplier - a.multiplier)[0];
-    if (entry && entry.multiplier > bestMultiplier) {
-      bestMultiplier = entry.multiplier;
-      best = { symbol: sym, count: Math.min(count, entry.count) };
-    } else if (entry && entry.multiplier === bestMultiplier && best && count > best.count) {
-      best = { symbol: sym, count: Math.min(count, entry.count) };
-    }
+  if (symbol === scatter || symbol === wild) return null; // no on-line payout
+  for (const cell of line) {
+    if (cell === symbol || cell === wild) count++;
+    else break;
   }
-  return best;
+  return { symbol, count };
+}
+
+/**
+ * Legacy-parity per-line payout lookup.
+ *
+ * The legacy machine built a virtual array of `count × symbol` and compared
+ * it against `result1..27` — an EXACT length+symbol match. A run longer than
+ * the paytable's max count for that symbol therefore paid nothing (e.g. four
+ * 6s did not pay the 3-of-a-kind prize). We reproduce that behaviour here so
+ * ported themes stay faithful; themes that want "at least N" semantics can
+ * simply list every reachable count in their paytable.
+ */
+export function findPaytableEntry(
+  config: SlotGameConfig,
+  symbol: SymbolId,
+  count: number
+): { multiplier: number } | null {
+  const entry = config.paytable.find((p) => p.symbol === symbol && p.count === count);
+  return entry ? { multiplier: entry.multiplier } : null;
 }
 
 /** Classify win tier using legacy WinManager thresholds (multiples of total bet). */
@@ -137,22 +131,23 @@ export function findBonusPayline(grid: Grid, config: SlotGameConfig): number {
 export function evaluateSpin(config: SlotGameConfig, grid: Grid, lineBet: number): SpinResult {
   const totalBet = lineBet * config.linesCount;
   const lineWins: LineWin[] = [];
+    const { wild, scatter } = config.specialSymbols;
 
   for (let p = 0; p < config.paylines.length; p++) {
     const rows = config.paylines[p];
     const line = readPayline(grid, rows);
-    // Skip lines whose leading cells are special-only (scatters pay anywhere,
-    // bonus handled separately) — matches legacy where 10/11 never paid on-line.
-    const match = bestLineMatch(line, config);
+    // Scatters pay anywhere (counted across the grid), bonus triggers are
+    // detected separately — neither pays on-line, matching the legacy machine.
+    const match = lineRunMatch(line, wild, scatter);
     if (!match) continue;
-    const entry = config.paytable.find((e) => e.symbol === match.symbol && e.count === match.count);
+    const entry = findPaytableEntry(config, match.symbol, match.count);
     if (!entry) continue;
     lineWins.push({
       payline: p + 1,
-      symbol: entry.symbol,
-      count: entry.count,
+      symbol: match.symbol,
+      count: match.count,
       amount: entry.multiplier * lineBet,
-      rows: rows.slice(0, entry.count),
+      rows: rows.slice(0, match.count),
     });
   }
 
