@@ -8,6 +8,7 @@
  */
 import type { Meta, StoryObj } from '@storybook/react';
 import { SlotMachine } from './SlotMachine';
+import { silentAudio } from './audio';
 import { luckyCharms, classicThreeReeler } from '@project/slot-core';
 
 const meta: Meta<typeof SlotMachine> = {
@@ -18,6 +19,7 @@ const meta: Meta<typeof SlotMachine> = {
   argTypes: {
     seed: { control: { type: 'number' } },
     autoStart: { control: 'boolean' },
+    particlesEnabled: { control: { type: 'boolean' }, description: 'Ambient floating-particle layer (replaces the legacy butterflies)' },
   },
 };
 
@@ -37,4 +39,21 @@ export const ClassicThreeReeler: Story = {
 /** Deterministic replay: identical seed renders identical spins. */
 export const SeededReplay: Story = {
   args: { config: luckyCharms, seed: 1337, autoStart: false },
+};
+
+/**
+ * Exact legacy reel physics demo: wind-up ramp (+0.005/frame for 10 frames),
+ * forward spin at +0.5/frame, then the signature reverse drift (-0.008/frame
+ * past zero, clamped at -0.5) before each reel snaps back to grid alignment
+ * (GSAP settle tween). Audio is muted here because the storybook build stays
+ * asset-free — wire registerAudioTracks({...}) in an app shell to enable the
+ * Howler cues ("Click", "Reel Start", per-reel "Reel Stop", "Win 1..5").
+ */
+export const LegacyPhysics: Story = {
+  args: { config: luckyCharms, seed: 4242, autoStart: true, audio: silentAudio, particlesEnabled: false },
+};
+
+/** Floating particles OFF via prop override, even though the theme enables them. */
+export const NoParticles: Story = {
+  args: { config: luckyCharms, seed: 99, autoStart: true, particlesEnabled: false },
 };

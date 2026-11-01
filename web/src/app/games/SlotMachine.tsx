@@ -18,6 +18,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import type { Group } from 'three';
+import gsap from 'gsap';
 import {
   SlotEngine,
   seededRng,
@@ -26,6 +27,8 @@ import {
   type SpinResult,
 } from '@project/slot-core';
 import { SymbolMesh, type SymbolVisual } from './MeshSymbols';
+import { FloatingParticles } from './FloatingParticles';
+import { getSlotAudio, type SlotAudioManager, type SlotSoundName } from './audio';
 
 // Legacy grid geometry constants (slotMachineLogic symbol placement):
 // x = -3.2..3.2 step 1.6; visible rows y = 4.6 / 3.0 / 1.4. Re-based so the
@@ -40,11 +43,25 @@ function rowY(row: number, rows: number): number {
   return ((rows - 1) / 2 - row) * ROW_SPACING_Y;
 }
 
-/** Per-reel vertical scroll offset while spinning (legacy velocity model). */
+/**
+ * Per-reel vertical scroll state — a frame-exact port of the legacy
+ * `SlotMachineLogic` velocity model (PlayCanvas @60fps):
+ *
+ *   WIND UP : v += incrementUpPerFrame   until +maxSpeed (capped at 10 frames)
+ *   SPINNING: v -= incrementDownPerFrame every frame, crossing zero into a
+ *             reverse drift capped at -maxSpeed (the classic "reels settle
+ *             backwards" feel of the original game)
+ *
+ * Offsets are tracked in world units; velocities converted to units/sec by
+ * multiplying the per-frame value by 60 so playback is framerate-independent.
+ */
 interface ReelMotion {
-  offset: number; // current scroll in symbol units
-  velocity: number; // symbols per second
+  offset: number; // current scroll in world units
+  /** Legacy `reel_velocity` in world units per FRAME (signed). */
+  velocityPerFrame: number;
   stopped: boolean;
+  /** True once the engine reported this reel stopped -> snap-back easing. */
+  settling: boolean;
 }
 
 interface ReelProps {
@@ -81,16 +98,29 @@ function Reel({
   useFrame((_, dt) => {
     const m = motionRef.current[index];
     if (!m || !group.current) return;
+    const step = Math.min(dt, 0.05); // clamp long frames like PlayCanvas'deltaTime spikes
     if (!m.stopped) {
-      // Wind-up ramp handled via velocity set by the engine listener below.
-      m.offset += m.velocity * Math.min(dt, 0.05);
-      // Wrap one full cell so textures/meshes recycle seamlessly.
-      if (m.offset >= ROW_SPACING_Y) m.offset -= ROW_SPACING_Y;
+      // Integrate the legacy per-frame velocity (units/frame * 60fps).
+      m.offset += m.velocityPerFrame * 60 * step;
+      // Wrap one full cell so meshes recycle seamlessly (both directions).
+      while (m.offset >= ROW_SPACING_Y) m.offset -= ROW_SPACING_Y;
+      while (m.offset < 0) m.offset += ROW_SPACING_Y;
       group.current.position.y = m.offset;
-    } else if (m.offset !== 0) {
-      // Settle back to the exact grid alignment (legacy stop snap).
-      m.offset = Math.max(0, m.offset - dt * 8 * ROW_SPACING_Y);
-      group.current.position.y = m.offset;
+    } else if (m.settling && m.offset !== 0) {
+      // GSAP-driven settle replaces pc.Application.tween: ease the residual
+      // offset back to exact grid alignment when the reel stops.
+      gsap.to(m, {
+        offset: 0,
+        duration: 0.25,
+        ease: 'power2.out',
+        onUpdate: () => {
+          if (group.current) group.current.position.y = m.offset;
+        },
+        onComplete: () => {
+          m.settling = false;
+        },
+      });
+      m.settling = false; // guard against re-launching the tween each frame
     }
   });
 
@@ -159,41 +189,6 @@ function PaylineLine({ config, rows }: { config: SlotGameConfig; rows: number[] 
   return <group>{segments}</group>;
 }
 
-/** Ambient butterflies — procedural sine-path stand-in for the legacy sprites. */
-function Butterflies({ count = 4 }: { count?: number }) {
-  const refs = useRef<(Group | null)[]>([]);
-  useFrame(({ clock }) => {
-    const t = clock.getElapsedTime();
-    refs.current.forEach((g, i) => {
-      if (!g) return;
-      g.position.x = Math.sin(t * 0.4 + i * 2.1) * 4.6;
-      g.position.y = 2.6 + Math.sin(t * 0.9 + i) * 0.8;
-      g.position.z = Math.cos(t * 0.3 + i * 1.7) * 1.5 - 1;
-    });
-  });
-  return (
-    <>
-      {Array.from({ length: count }, (_, i) => (
-        <group
-          key={i}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-        >
-          <mesh rotation={[0, 0, 0.6]}>
-            <planeGeometry args={[0.18, 0.3]} />
-            <meshBasicMaterial color="#c4b5fd" transparent opacity={0.8} side={2} />
-          </mesh>
-          <mesh rotation={[0, 0, -0.6]}>
-            <planeGeometry args={[0.18, 0.3]} />
-            <meshBasicMaterial color="#a78bfa" transparent opacity={0.8} side={2} />
-          </mesh>
-        </group>
-      ))}
-    </>
-  );
-}
-
 export interface SlotMachineProps {
   config: SlotGameConfig;
   /** Inject a seeded RNG for deterministic demos/tests. */
@@ -201,6 +196,14 @@ export interface SlotMachineProps {
   /** Auto-run a spin shortly after mount (used by the story). */
   autoStart?: boolean;
   visualOverrides?: Record<number, SymbolVisual>;
+  /**
+   * Audio manager (Howler-backed by default via getSlotAudio()). Pass
+   * `silentAudio` to mute, or register tracks with registerAudioTracks()
+   * once at bootstrap — the game runs asset-free until files exist.
+   */
+  audio?: SlotAudioManager;
+  /** Override the theme's floating-particle on/off switch without editing it. */
+  particlesEnabled?: boolean;
 }
 
 const STATE_LABEL: Record<EngineState, string> = {
@@ -216,19 +219,29 @@ const STATE_LABEL: Record<EngineState, string> = {
   COOLDOWN: 'Free spins…',
 };
 
-export function SlotMachine({ config, seed, autoStart, visualOverrides }: SlotMachineProps) {
+export function SlotMachine({
+  config,
+  seed,
+  autoStart,
+  visualOverrides,
+  audio,
+  particlesEnabled,
+}: SlotMachineProps) {
   const engine = useMemo(
     () => new SlotEngine({ config, rng: seed !== undefined ? seededRng(seed) : undefined }),
     [config, seed]
   );
+  const sound = audio ?? getSlotAudio();
 
   const motionRef = useRef<ReelMotion[]>(
     Array.from({ length: config.grid.reels }, () => ({
       offset: 0,
-      velocity: 0,
+      velocityPerFrame: 0,
       stopped: true,
+      settling: false,
     }))
   );
+  const spinClockRef = useRef(0);
 
   const [state, setState] = useState<EngineState>('IDLE');
   const [result, setResult] = useState<SpinResult | null>(null);
@@ -250,21 +263,46 @@ export function SlotMachine({ config, seed, autoStart, visualOverrides }: SlotMa
       engine.on('state.changed', (_from, to) => {
         setState(to);
         const spinningNow = to === 'WIND_UP' || to === 'SPINNING' || to === 'REEL_STOP';
-        motionRef.current.forEach((m) => {
-          m.stopped = !spinningNow;
-          m.velocity = spinningNow ? 14 : 0; // symbols/sec (legacy max ~0.5/frame @60fps ≈ 30, damped for readability)
-        });
+        if (to === 'WIND_UP') {
+          // New spin: reset the physics clock and all reels to v = 0 (legacy
+          // startSpin sets reel_velocity = 0), then run the exact ramp below.
+          spinClockRef.current = 0;
+          motionRef.current.forEach((m) => {
+            m.velocityPerFrame = 0;
+            m.stopped = false;
+            m.settling = false;
+          });
+          sound.play('reelStart'); // legacy "Reel Start" cue
+        }
+        if (!spinningNow) {
+          motionRef.current.forEach((m) => {
+            if (!m.stopped) {
+              m.stopped = true;
+              m.settling = true;
+              m.velocityPerFrame = 0;
+            }
+          });
+        }
         if (to === 'IDLE') setHighlight(null);
       })
     );
+    // Legacy phase events (windUp -> forward -> reverse drift) are surfaced
+    // for presentation use (e.g. dust/pitch effects); the reels themselves
+    // follow engine.reelVelocityAt(), which is the same curve analytically.
+    offs.push(engine.on('spin.phase', () => undefined));
     offs.push(engine.on('result.received', (r) => setResult(r)));
     offs.push(
       engine.on('reel.stopped', (reel) => {
         const m = motionRef.current[reel];
         if (m) {
+          // Legacy removeSpinAnimSymbols(N): that reel freezes where it is and
+          // snaps back to grid alignment; remaining reels keep the shared
+          // velocity curve until their own stop event.
           m.stopped = true;
-          m.velocity = 0;
+          m.settling = true;
+          m.velocityPerFrame = 0;
         }
+        sound.play('reelStop'); // legacy "Reel Stop" fired per reel (frames 200..280)
       })
     );
     offs.push(engine.on('balance.changed', (b) => setBalance(b)));
@@ -285,10 +323,26 @@ export function SlotMachine({ config, seed, autoStart, visualOverrides }: SlotMa
         setHighlight({ payline: w.payline, rowByReel });
       })
     );
-    offs.push(engine.on('feature.freeSpinsAwarded', (n) => setFreeSpins(n)));
-    offs.push(engine.on('feature.bonusGameStarted', () => setBonusPrompt(true)));
+    offs.push(engine.on('feature.freeSpinsAwarded', (n) => {
+      setFreeSpins(n);
+      sound.play('freeSpins');
+    }));
+    offs.push(engine.on('feature.bonusGameStarted', () => {
+      setBonusPrompt(true);
+      sound.play('bonusNearMiss'); // legacy "Near Miss" stinger on bonus tease
+    }));
+    offs.push(engine.on('win.calculated', (totalWin) => {
+      if (totalWin <= 0) return;
+      const totalBet = engine.lastResult?.totalBet ?? 1;
+      const ratio = totalWin / totalBet;
+      // Legacy WinManager picked "Win 1..5" by tier; map tiers onto cues.
+      const cue: SlotSoundName =
+        ratio >= 50 ? 'win5' : ratio >= 25 ? 'win4' : ratio >= 5 ? 'win3' : 'win1';
+      sound.play(cue);
+      if (ratio >= 5) sound.play('coinBurst'); // coinParticle.startEffect threshold
+    }));
     return () => offs.forEach((off) => off());
-  }, [engine, config]);
+  }, [engine, config, sound]);
 
   // Drive the FSM + numeric roll-ups from the render loop.
   useEffect(() => {
@@ -298,6 +352,19 @@ export function SlotMachine({ config, seed, autoStart, visualOverrides }: SlotMa
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       engine.tick(dt);
+      // Replicate the legacy velocity integration exactly: every frame the
+      // shared reel velocity ramps (+0.005 up during wind-up, -0.008 down
+      // afterwards, clamped to ±0.5). We poll the engine's analytic curve so
+      // the numbers match PlayCanvas frame-for-frame at 60fps.
+      const spinningNow =
+        engine.state === 'WIND_UP' || engine.state === 'SPINNING' || engine.state === 'REEL_STOP';
+      if (spinningNow) {
+        spinClockRef.current += dt;
+        const v = engine.reelVelocityAt(spinClockRef.current) / 60; // back to units/frame
+        motionRef.current.forEach((m) => {
+          if (!m.stopped) m.velocityPerFrame = v;
+        });
+      }
       setWinDisplay(Math.round(engine.win.displayedWin));
       raf = requestAnimationFrame(loop);
     };
@@ -361,7 +428,10 @@ export function SlotMachine({ config, seed, autoStart, visualOverrides }: SlotMa
             <meshStandardMaterial color="#0f172a" roughness={0.9} metalness={0.05} />
           </mesh>
         </group>
-        <Butterflies />
+        <FloatingParticles
+          config={config.floatingParticles}
+          enabled={particlesEnabled ?? config.floatingParticles?.enabled ?? false}
+        />
       </Canvas>
 
       {/* ---- DOM HUD (replaces the legacy immediate-mode sprite HUD) ---- */}
@@ -382,13 +452,13 @@ export function SlotMachine({ config, seed, autoStart, visualOverrides }: SlotMa
         </div>
       )}
       <div style={controlsBar}>
-        <button style={btn} onClick={() => engine.changeBet(-1)} disabled={spinning}>−</button>
+        <button style={btn} onClick={() => { sound.play('click'); engine.changeBet(-1); }} disabled={spinning}>−</button>
         <span style={{ minWidth: 120, textAlign: 'center' }}>{betIndexLabel}</span>
-        <button style={btn} onClick={() => engine.changeBet(1)} disabled={spinning}>+</button>
-        <button style={{ ...btn, background: '#7c3aed' }} onClick={() => engine.spin()} disabled={spinning}>
+        <button style={btn} onClick={() => { sound.play('click'); engine.changeBet(1); }} disabled={spinning}>+</button>
+        <button style={{ ...btn, background: '#7c3aed' }} onClick={() => { sound.play('click'); engine.spin(); }} disabled={spinning}>
           SPIN
         </button>
-        <button style={btn} onClick={() => engine.startAutoSpin(10)} disabled={spinning}>AUTO ×10</button>
+        <button style={btn} onClick={() => { sound.play('click'); engine.startAutoSpin(10); }} disabled={spinning}>AUTO ×10</button>
       </div>
 
       {bonusPrompt && (
