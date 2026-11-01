@@ -1,5 +1,5 @@
 Priority
-    - Need to convert `lucy-charms-playcanvas-script.js` from PlayCanvas to only use Three.js, ideally should make this a generic slot game.
+    - Need to convert `lucy-charms-playcanvas-script.js` from PlayCanvas to only use Three.js, see `GAME-MIGRATION-PLAN.md` for ideas.
     - Need to determine which entities (if any) should still be migrated from the `old-schema.js` for new version of the application
     - Migrate legacy services in `archive` directory into the new server app
     - blockchain module should contain the EVM (to be renamed ethereum service), deposit service, and withdrawal service

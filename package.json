@@ -139,6 +139,7 @@
     "expo-web-browser": "~56.0.5",
     "falkordb": "^6.8.0",
     "gop-engine": "^1.0.0",
+    "gsap": "^3.15.0",
     "ioredis": "^5.11.1",
     "nativewind": "4.1.1",
     "needle-rs": "^0.3.1",

@@ -22,7 +22,8 @@
     "noImplicitReturns": true,
     "noImplicitAny": false,
     "paths": {
-      "@project/shared-types": ["./libs/shared-types/src/index.ts"]
+      "@project/shared-types": ["./libs/shared-types/src/index.ts"],
+      "@project/slot-client": ["./libs/slot-client/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]
