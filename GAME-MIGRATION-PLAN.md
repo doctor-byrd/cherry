@@ -52,7 +52,7 @@ web/src/app/game            (R3F/Three.js presentation components)
 libs/shared-types           (SpinResult / GameConfig contracts shared with server later)
 ```
 
-Why a lib? The reel-strip/payline math must be reusable by the mobile app and eventually server-authoritative (TransactionType.SLOT_BET already exists in shared-types). Keeping it dependency-free also makes it unit-testable with Jest without WebGL.
+Why a lib? The reel-strip/payline math must be reusable by the mobile app and eventually server-authoritative (TransactionType.SLOT_BET already exists in shared-types).
 A. libs/slot-client — generic game core
 Generate via npx nx g @nx/js:library slot-client --directory=libs/slot-client --bundler=none, then port:
 
@@ -110,7 +110,7 @@ pc.sound.play(...)
 Howler.js or plain HTMLAudioElement keyed by the same names ("Reel Start", "Win 3", …)
 pc.Application.tween
 	
-GSAP or tween.js (add one small dep)
+GSAP
 Deliverables: <SlotMachine config={lucyCharms} /> story in Storybook (nx storybook web), driven entirely by props + engine events — swapping lucyCharms for another JSON theme proves genericity.
 C. Server hooks (deferred, cheap later)
 POST /games/slot/spin returning seeded SpinResult using the same slot-client lib; balance writes via existing transaction types. Out of scope for this TODO but the library boundary makes it a drop-in.
