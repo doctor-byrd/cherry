@@ -61,6 +61,27 @@ export interface BonusGameConfig {
   prizeMultiplierRange: { min: number; max: number };
 }
 
+/**
+ * Reel scroll physics — a faithful, frame-exact port of the legacy
+ * `SlotMachineLogic` velocity model (PlayCanvas ran these updates at 60 fps):
+ *
+ *   WIND UP : velocity += incrementUpPerFrame   until maxSpeed or 10 frames
+ *   SPINNING: velocity -= incrementDownPerFrame until -maxSpeed (reverse drift)
+ *
+ * The presentation layer integrates `velocityUnitsPerFrame * 60` against real
+ * elapsed seconds, so the motion curve matches the original game exactly.
+ */
+export interface ReelMotionPhysics {
+  /** Legacy `spinning_speed_max` == 0.5 world units per frame (@60fps). */
+  maxSpeedUnitsPerFrame: number;
+  /** Legacy `velocity_increment_up` == 0.005 / frame during wind-up. */
+  incrementUpPerFrame: number;
+  /** Legacy `velocity_increment_down` == 0.008 / frame while decelerating/reversing. */
+  incrementDownPerFrame: number;
+  /** Legacy `wind_up_frames` == 10 before the state flips to SPINNING. */
+  windUpFrames: number;
+}
+
 /** Tunable presentation/motion constants extracted from the legacy physics. */
 export interface MotionConfig {
   /** Seconds the reels wind up before reaching full speed (legacy: 10 frames). */
@@ -74,6 +95,31 @@ export interface MotionConfig {
   /** Delay before an auto-spin queues the next spin (legacy: 100/250 frames). */
   autoSpinDelaySeconds: number;
   freeSpinDelaySeconds: number;
+  /** Exact legacy per-frame velocity ramp (see ReelMotionPhysics). */
+  reelPhysics: ReelMotionPhysics;
+}
+
+/**
+ * Ambient "Floating Particles" configuration — the generic replacement for
+ * the legacy `standardButterfly` / `stoppingButterfly` scripts. Pure data:
+ * the presentation layer renders them however it likes (procedural meshes,
+ * three-nebula, RN views…), and can be switched off entirely via `enabled`.
+ */
+export interface FloatingParticlesConfig {
+  /** Master on/off switch (legacy butterflies were always on). */
+  enabled: boolean;
+  /** Number of particles alive at once (legacy spawned a small flock). */
+  count: number;
+  /** Min/max lifetime in seconds before respawn (legacy refresh_timer 15..30 frames). */
+  lifetimeSeconds: { min: number; max: number };
+  /** Horizontal / vertical / depth spawn ranges in world units. */
+  bounds: { x: number; y: number; z: number };
+  /** Base drift speed in world units per second. */
+  speed: number;
+  /** Sine-path amplitude for the wandering flight curve. */
+  wobbleAmplitude: number;
+  /** Particle tint(s); presentation may pick per-particle entries. */
+  colors: string[];
 }
 
 /** Win tier thresholds as multiples of TOTAL bet (legacy WinManager: 5x/25x/50x). */
@@ -110,6 +156,8 @@ export interface SlotGameConfig {
   startingBalance: number;
   winTiers: WinTierConfig;
   motion: MotionConfig;
+  /** Ambient floating particles (replaces the legacy "butterflies"). */
+  floatingParticles?: FloatingParticlesConfig;
   rtpTarget?: number;
 }
 

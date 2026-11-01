@@ -25,8 +25,17 @@ export type EngineState =
   | 'BONUS_GAME'
   | 'COOLDOWN';
 
+export type SpinPhase = 'windUp' | 'forward' | 'reverse';
+
 export interface EngineEvents {
   'state.changed': (from: EngineState, to: EngineState) => void;
+  /**
+   * Legacy reel-physics phase changes (SlotMachineLogic.update):
+   * WIND UP ramps velocity forward (+0.005/frame up to +0.5), then the
+   * SPINNING state decrements by 0.008/frame crossing into reverse drift
+   * (-0.5 max). Presentation layers use this to pick their scroll direction.
+   */
+  'spin.phase': (phase: SpinPhase) => void;
   'spin.started': (totalBet: number) => void;
   'result.received': (result: SpinResult) => void;
   'reel.stopped': (reel: number) => void; // 0-based reel index
@@ -67,6 +76,9 @@ export class SlotEngine {
   private reelStopCountdown = 0;
   private nextReelToStop = 0;
   private paylineCursor = 0;
+  private spinPhase: SpinPhase = 'windUp';
+  /** Seconds elapsed since the current spin began (drives phase crossings). */
+  private spinClock = 0;
 
   constructor(opts: SlotEngineOptions) {
     this.config = opts.config;
@@ -109,6 +121,38 @@ export class SlotEngine {
     const prev = this.state;
     this.state = next;
     this.emit('state.changed', prev, next);
+  }
+
+  private setSpinPhase(phase: SpinPhase): void {
+    if (phase === this.spinPhase) return;
+    this.spinPhase = phase;
+    this.emit('spin.phase', phase);
+  }
+
+  /** Current legacy-equivalent reel physics phase (read-only accessor). */
+  get currentSpinPhase(): SpinPhase {
+    return this.spinPhase;
+  }
+
+  /**
+   * Exact per-frame velocity of the legacy model at `secondsSinceSpinStart`,
+   * in world units per second (multiply by 60 for units/frame). Presentation
+   * layers that prefer polling over events can use this directly:
+   *
+   *   WIND UP : v += incrementUpPerFrame each frame until maxSpeed (10 frames)
+   *   SPINNING: v -= incrementDownPerFrame each frame until -maxSpeed
+   */
+  reelVelocityAt(secondsSinceSpinStart: number): number {
+    const fps = 60;
+    const p = this.config.motion.reelPhysics;
+    const frames = secondsSinceSpinStart * fps;
+    let v = 0;
+    const windUp = Math.min(frames, p.windUpFrames);
+    v = Math.min(p.maxSpeedUnitsPerFrame, windUp * p.incrementUpPerFrame);
+    if (frames > p.windUpFrames) {
+      v = Math.max(-p.maxSpeedUnitsPerFrame, v - (frames - p.windUpFrames) * p.incrementDownPerFrame);
+    }
+    return v * fps;
   }
 
   /**
@@ -159,6 +203,8 @@ export class SlotEngine {
 
     this.nextReelToStop = 0;
     this.reelStopCountdown = this.config.motion.windUpSeconds;
+    this.spinClock = 0;
+    this.setSpinPhase('windUp');
     this.setState('WIND_UP');
     return true;
   }
@@ -223,6 +269,28 @@ export class SlotEngine {
         break;
       }
       case 'SPINNING': {
+        // Legacy physics timeline (frames @60fps, measured from spin start):
+        //   frame 10  : WIND UP -> SPINNING (velocity capped at +0.5/frame)
+        //   frame 72.5: velocity crosses zero (0.5 / 0.008 = 62.5 frames of
+        //               decrement starting from wind-up frame 10)
+        //   frame 135 : velocity reaches -0.5 (pure reverse drift)
+        // The engine emits 'spin.phase' at each crossing so the presentation
+        // layer can replicate the exact reel motion of the original game.
+        this.spinClock += dt;
+        const framesPerSecond = 60;
+        const p = this.config.motion.reelPhysics;
+        const windUpEndSec = p.windUpFrames / framesPerSecond; // legacy state flip @ frame 10
+        const zeroCrossSec =
+          windUpEndSec + p.maxSpeedUnitsPerFrame / p.incrementDownPerFrame / framesPerSecond;
+        const fullReverseSec =
+          zeroCrossSec + p.maxSpeedUnitsPerFrame / p.incrementDownPerFrame / framesPerSecond;
+        if (this.spinPhase === 'windUp' && this.spinClock >= windUpEndSec) {
+          this.setSpinPhase('forward');
+        }
+        if (this.spinPhase === 'forward' && this.spinClock >= zeroCrossSec) {
+          this.setSpinPhase('reverse');
+        }
+        void fullReverseSec; // presentation may read via helper below if desired
         if (this.runTimer('reelStop', dt, () => this.stopCurrentReel())) {
           /* handled inside */
         }
@@ -362,6 +430,7 @@ export class SlotEngine {
   }
 
   private finishSpin(): void {
+    this.setSpinPhase('windUp');
     this.emit('presentation.finished');
     this.autoplay.onSpinCompleted();
     this.emit('autoplay.tick', this.autoplay.remaining);

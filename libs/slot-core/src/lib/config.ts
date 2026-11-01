@@ -100,6 +100,24 @@ export const luckyCharms: SlotGameConfig = {
     paylineHighlightSeconds: 1.5, // legacy drawPayLine timer = 1.5
     autoSpinDelaySeconds: 100 / 60, // next_auto_spin_timer < 100
     freeSpinDelaySeconds: 250 / 60, // free-spin resume timer < 250
+    // Exact legacy velocity model (SlotMachineLogic.initialize):
+    reelPhysics: {
+      maxSpeedUnitsPerFrame: 0.5, // spinning_speed_max
+      incrementUpPerFrame: 0.005, // velocity_increment_up
+      incrementDownPerFrame: 0.008, // velocity_increment_down
+      windUpFrames: 10, // wind_up_frames before SPINNING state
+    },
+  },
+  // Ambient "Floating Particles" — generic replacement for the legacy
+  // standardButterfly scripts; set enabled:false to turn them off entirely.
+  floatingParticles: {
+    enabled: true,
+    count: 4,
+    lifetimeSeconds: { min: 15 / 60, max: 30 / 60 }, // legacy refresh_timer 15..30 frames
+    bounds: { x: 4.6, y: 2.5, z: 1.5 }, // legacy spawn ranges around the symbol grid
+    speed: 0.4,
+    wobbleAmplitude: 0.8,
+    colors: ['#c4b5fd', '#a78bfa'],
   },
 };
 
@@ -146,5 +164,20 @@ export const classicThreeReeler: SlotGameConfig = {
     paylineHighlightSeconds: 1.2,
     autoSpinDelaySeconds: 1.5,
     freeSpinDelaySeconds: 3,
+    reelPhysics: {
+      maxSpeedUnitsPerFrame: 0.5,
+      incrementUpPerFrame: 0.005,
+      incrementDownPerFrame: 0.008,
+      windUpFrames: 10,
+    },
+  },
+  floatingParticles: {
+    enabled: false, // second theme proves the particles are fully optional
+    count: 0,
+    lifetimeSeconds: { min: 1, max: 2 },
+    bounds: { x: 3, y: 2, z: 1 },
+    speed: 0.3,
+    wobbleAmplitude: 0.5,
+    colors: ['#94a3b8'],
   },
 };
