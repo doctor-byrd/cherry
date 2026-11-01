@@ -1,9 +1,0 @@
-{
-  "name": "slot-client",
-  "$schema": "../../node_modules/nx/schemas/project-schema.json",
-  "sourceRoot": "libs/slot-client/src",
-  "projectType": "library",
-  "tags": [],
-  "// targets": "to see all targets run: nx show project slot-client --web",
-  "targets": {}
-}

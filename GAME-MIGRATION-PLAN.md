@@ -47,14 +47,14 @@ Architecture principle: engine-free core + thin R3F shell
 Split the monolith into three layers so the game becomes generic/data-driven and the Three.js part stays replaceable:
 
 ```
-libs/slot-client            (NEW @nx/js library — zero dependencies, pure TS)
+libs/slot-core            (NEW @nx/js library — zero dependencies, pure TS)
 web/src/app/game            (R3F/Three.js presentation components)
 libs/shared-types           (SpinResult / GameConfig contracts shared with server later)
 ```
 
 Why a lib? The reel-strip/payline math must be reusable by the mobile app and eventually server-authoritative (TransactionType.SLOT_BET already exists in shared-types).
-A. libs/slot-client — generic game core
-Generate via npx nx g @nx/js:library slot-client --directory=libs/slot-client --bundler=none, then port:
+A. libs/slot-core — generic game core
+Generate via npx nx g @nx/js:library slot-core --directory=libs/slot-core --bundler=none, then port:
 
     GameConfig (JSON) replaces all hard-coded Lucy Charms constants:
 
@@ -113,10 +113,10 @@ pc.Application.tween
 GSAP
 Deliverables: <SlotMachine config={lucyCharms} /> story in Storybook (nx storybook web), driven entirely by props + engine events — swapping lucyCharms for another JSON theme proves genericity.
 C. Server hooks (deferred, cheap later)
-POST /games/slot/spin returning seeded SpinResult using the same slot-client lib; balance writes via existing transaction types. Out of scope for this TODO but the library boundary makes it a drop-in.
+POST /games/slot/spin returning seeded SpinResult using the same slot-core lib; balance writes via existing transaction types. Out of scope for this TODO but the library boundary makes it a drop-in.
 Rollout plan
 
-    Scaffold libs/slot-client, extract config + types, port evaluateSpin + FSM, land golden-paytable tests.
+    Scaffold libs/slot-core, extract config + types, port evaluateSpin + FSM, land golden-paytable tests.
     Build R3F shell: scene, symbol pool, reel motion, HUD overlay, audio, particles.
     Wire shell ↔ engine events; verify full loop (spin → stops → payline anim → win tiers → free spins → bonus pick → autoplay).
     Add second minimal theme config to validate genericity; archive original file untouched.

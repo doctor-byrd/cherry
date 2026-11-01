@@ -11,6 +11,9 @@ cd <project-name>
 Create library for shared types:
 ```sh
 npx nx g @nx/js:library shared-types --directory=libs/shared-types --bundler=none
+
+# Remove library
+# npx nx g @nx/workspace:remove library-name
 ```
 
 Create backend server - NestJS
