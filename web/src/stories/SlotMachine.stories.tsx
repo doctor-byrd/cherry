@@ -7,9 +7,11 @@
  * Run with: npx nx storybook web  →  Web/Game/SlotMachine
  */
 import type { Meta, StoryObj } from '@storybook/react';
-import { SlotMachine } from './SlotMachine';
-import { silentAudio } from './audio';
 import { luckyCharms, classicThreeReeler } from '@project/slot-core';
+import SlotMachine from '../games/SlotMachine';
+import { silentAudio } from '../games/audio';
+
+
 
 const meta: Meta<typeof SlotMachine> = {
   title: 'Web/Games/SlotMachine',

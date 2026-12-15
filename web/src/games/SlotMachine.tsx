@@ -1,12 +1,12 @@
 /**
- * SlotMachine — R3F/Three.js presentation shell for the engine-free
+ * SlotMachine — Babylon.js presentation shell for the engine-free
  * `@project/slot-core` library. This is the migration target for
  * archive/lucky-charms-playcanvas-script.js: every PlayCanvas subsystem
  * finds a direct analogue here (see GAME-MIGRATION-PLAN.md §B).
  *
  *   PlayCanvas                          ->  This component
- *   app.root.findByName("ReelN")        ->  <group> per reel, keyed by index
- *   slotMachineLogic.update physics     ->  useFrame + reel scroll offsets
+ *   app.root.findByName("ReelN")        ->  TransformNode per reel, keyed by index
+ *   slotMachineLogic.update physics     ->  onBeforeRenderObservable + reel scroll offsets
  *   sprite immediate-mode HUD           ->  DOM overlay (hit-testing free)
  *   fontRenderer bitmap text            ->  styled DOM numbers (no network fonts)
  *   drawPayLine timer highlight         ->  'payline.highlight' engine event
@@ -16,8 +16,21 @@
  * pack (luckyCharms, classicThreeReeler, …) and it renders that game.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import type { Group } from 'three';
+import {
+  Color3,
+  Color4,
+  DirectionalLight,
+  Engine,
+  FreeCamera,
+  HemisphericLight,
+  Mesh,
+  MeshBuilder,
+  PointLight,
+  Scene,
+  StandardMaterial,
+  TransformNode,
+  Vector3,
+} from '@babylonjs/core';
 import gsap from 'gsap';
 import {
   SlotEngine,
@@ -26,8 +39,15 @@ import {
   type SlotGameConfig,
   type SpinResult,
 } from '@project/slot-core';
-import { SymbolMesh, type SymbolVisual } from './MeshSymbols';
-import { FloatingParticles } from './FloatingParticles';
+import {
+  createSymbolMesh,
+  type SymbolMeshController,
+  type SymbolVisual,
+} from './MeshSymbols';
+import {
+  createFloatingParticles,
+  type FloatingParticlesController,
+} from './FloatingParticles';
 import { getSlotAudio, type SlotAudioManager, type SlotSoundName } from './audio';
 
 // Legacy grid geometry constants (slotMachineLogic symbol placement):
@@ -64,131 +84,133 @@ interface ReelMotion {
   settling: boolean;
 }
 
-interface ReelProps {
-  index: number;
-  config: SlotGameConfig;
-  motionRef: React.MutableRefObject<ReelMotion[]>;
-  result: SpinResult | null;
-  spinning: boolean;
-  /** Rows of the currently-highlighted payline on this reel (-1 = none). */
-  highlightedRow: number;
-  dimNonWinning: boolean;
-  overrides?: Record<number, SymbolVisual>;
+interface ReelNodeHandle {
+  root: TransformNode;
+  frameMesh: Mesh;
+  cells: SymbolMeshController[];
+  dispose: () => void;
 }
 
 /**
- * One reel column. During spins the whole group scrolls upward with
- * wrap-around (the Three.js port of `updateSymbolPositions`), recycling the
- * same meshes like the legacy buildSymbols/removeSymbols pool did.
+ * Builds one reel column in Babylon.js. During spins the whole TransformNode
+ * scrolls upward with wrap-around (the Babylon.js port of `updateSymbolPositions`),
+ * recycling the same meshes like the legacy buildSymbols/removeSymbols pool did.
  */
-function Reel({
-  index,
-  config,
-  motionRef,
-  result,
-  spinning,
-  highlightedRow,
-  dimNonWinning,
-  overrides,
-}: ReelProps) {
-  const group = useRef<Group>(null);
+function createReelNode(
+  index: number,
+  scene: Scene,
+  parent: TransformNode,
+  config: SlotGameConfig,
+  overrides?: Record<number, SymbolVisual>
+): ReelNodeHandle {
   const { reels, rows } = config.grid;
   const strip = config.reelStrips[index];
+  const xPos = reelX(index, reels);
 
-  useFrame((_, dt) => {
-    const m = motionRef.current[index];
-    if (!m || !group.current) return;
-    const step = Math.min(dt, 0.05); // clamp long frames like PlayCanvas'deltaTime spikes
-    if (!m.stopped) {
-      // Integrate the legacy per-frame velocity (units/frame * 60fps).
-      m.offset += m.velocityPerFrame * 60 * step;
-      // Wrap one full cell so meshes recycle seamlessly (both directions).
-      while (m.offset >= ROW_SPACING_Y) m.offset -= ROW_SPACING_Y;
-      while (m.offset < 0) m.offset += ROW_SPACING_Y;
-      group.current.position.y = m.offset;
-    } else if (m.settling && m.offset !== 0) {
-      // GSAP-driven settle replaces pc.Application.tween: ease the residual
-      // offset back to exact grid alignment when the reel stops.
-      gsap.to(m, {
-        offset: 0,
-        duration: 0.25,
-        ease: 'power2.out',
-        onUpdate: () => {
-          if (group.current) group.current.position.y = m.offset;
-        },
-        onComplete: () => {
-          m.settling = false;
-        },
-      });
-      m.settling = false; // guard against re-launching the tween each frame
-    }
-  });
+  const root = new TransformNode(`Reel${index}`, scene);
+  root.parent = parent;
 
-  const grid = result?.grid;
-  const cells: React.ReactNode[] = [];
+  // Reel frame bar behind the symbols
+  const frameMesh = MeshBuilder.CreateBox(
+    `ReelFrame${index}`,
+    {
+      width: REEL_SPACING_X * 0.92,
+      height: rows * ROW_SPACING_Y + 0.4,
+      depth: 0.3,
+    },
+    scene
+  );
+  frameMesh.position.set(xPos, 0, -0.6);
+  frameMesh.parent = root;
+
+  const frameMat = new StandardMaterial(`ReelFrameMat${index}`, scene);
+  frameMat.diffuseColor = Color3.FromHexString('#1e293b');
+  frameMat.specularColor = new Color3(0.15, 0.15, 0.15);
+  frameMat.roughness = 0.7;
+  frameMesh.material = frameMat;
+
+  // Symbol cells
+  const cells: SymbolMeshController[] = [];
   for (let r = 0; r < rows; r++) {
-    // While spinning show pseudo-random filler from the strip; when stopped
-    // show the evaluated grid window.
-    const symbol =
-      spinning || !grid ? strip[(r * 7 + index * 3) % strip.length] : grid[index][r];
-    const dim = dimNonWinning && highlightedRow < 0;
-    cells.push(
-      <SymbolMesh
-        key={r}
-        symbol={symbol}
-        position={[reelX(index, reels), rowY(r, rows), 0]}
-        specials={config.specialSymbols}
-        overrides={overrides}
-        highlight={highlightedRow === r}
-        dim={dim}
-      />
-    );
+    const initialSymbol = strip[(r * 7 + index * 3) % strip.length];
+    const cell = createSymbolMesh(scene, {
+      name: `Reel${index}_Row${r}`,
+      parent: root,
+      symbol: initialSymbol,
+      position: new Vector3(xPos, rowY(r, rows), 0),
+      specials: config.specialSymbols,
+      overrides,
+      highlight: false,
+      dim: false,
+    });
+    cells.push(cell);
   }
 
-  return (
-    <group ref={group}>
-      {cells}
-      {/* reel frame bar behind the symbols */}
-      <mesh position={[reelX(index, reels), 0, -0.6]}>
-        <boxGeometry args={[REEL_SPACING_X * 0.92, rows * ROW_SPACING_Y + 0.4, 0.3]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.7} metalness={0.15} />
-      </mesh>
-    </group>
-  );
+  return {
+    root,
+    frameMesh,
+    cells,
+    dispose: () => {
+      cells.forEach((c) => c.dispose());
+      frameMat.dispose();
+      frameMesh.dispose();
+      root.dispose();
+    },
+  };
 }
 
 /**
  * Glowing polyline across the winning payline cells — replaces the legacy
- * `drawPayLine` immediate-mode rendering. Built from plain three Line primitives.
+ * `drawPayLine` immediate-mode rendering. Built from unlit Babylon.js planes.
  */
-function PaylineLine({ config, rows }: { config: SlotGameConfig; rows: number[] }) {
-  const points = useMemo(() => {
-    const pts: [number, number, number][] = [];
-    rows.forEach((row, reel) => {
-      if (row < 0) return;
-      pts.push([reelX(reel, config.grid.reels), rowY(row, config.grid.rows), 0.9]);
-    });
-    return pts;
-  }, [rows, config]);
+function buildPaylineMeshes(
+  scene: Scene,
+  parent: TransformNode,
+  config: SlotGameConfig,
+  rows: number[]
+): { dispose: () => void } {
+  const pts: [number, number, number][] = [];
+  rows.forEach((row, reel) => {
+    if (row < 0) return;
+    pts.push([reelX(reel, config.grid.reels), rowY(row, config.grid.rows), 0.9]);
+  });
 
-  if (points.length < 2) return null;
-  const segments: React.ReactNode[] = [];
-  for (let i = 0; i < points.length - 1; i++) {
-    const [x1, y1] = points[i];
-    const [x2, y2] = points[i + 1];
+  if (pts.length < 2) {
+    return { dispose: () => undefined };
+  }
+
+  const root = new TransformNode('PaylineGroup', scene);
+  root.parent = parent;
+
+  const mat = new StandardMaterial('PaylineMat', scene);
+  mat.emissiveColor = Color3.FromHexString('#fbbf24');
+  mat.disableLighting = true;
+  mat.alpha = 0.9;
+
+  const meshes: Mesh[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[i + 1];
     const dx = x2 - x1;
     const dy = y2 - y1;
     const len = Math.hypot(dx, dy);
-    segments.push(
-      <mesh key={i} position={[(x1 + x2) / 2, (y1 + y2) / 2, 0.9]} rotation={[0, 0, Math.atan2(dy, dx)]}>
-        <planeGeometry args={[len, 0.08]} />
-        <meshBasicMaterial color="#fbbf24" transparent opacity={0.9} toneMapped={false} />
-      </mesh>
-    );
-  }
-  return <group>{segments}</group>;
-}
 
+    const seg = MeshBuilder.CreatePlane(`PaylineSeg_${i}`, { width: len, height: 0.08 }, scene);
+    seg.position.set((x1 + x2) / 2, (y1 + y2) / 2, 0.9);
+    seg.rotation.z = Math.atan2(dy, dx);
+    seg.material = mat;
+    seg.parent = root;
+    meshes.push(seg);
+  }
+
+  return {
+    dispose: () => {
+      meshes.forEach((m) => m.dispose());
+      mat.dispose();
+      root.dispose();
+    },
+  };
+}
 export interface SlotMachineProps {
   config: SlotGameConfig;
   /** Inject a seeded RNG for deterministic demos/tests. */
@@ -233,6 +255,13 @@ export function SlotMachine({
   );
   const sound = audio ?? getSlotAudio();
 
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sceneRef = useRef<Scene | null>(null);
+  const cabinetGroupRef = useRef<TransformNode | null>(null);
+  const reelNodesRef = useRef<ReelNodeHandle[]>([]);
+  const paylineHandleRef = useRef<{ dispose: () => void } | null>(null);
+  const particlesHandleRef = useRef<FloatingParticlesController | null>(null);
+
   const motionRef = useRef<ReelMotion[]>(
     Array.from({ length: config.grid.reels }, () => ({
       offset: 0,
@@ -256,6 +285,226 @@ export function SlotMachine({
   );
   const [bonusPrompt, setBonusPrompt] = useState(false);
 
+  // ---- Babylon.js Engine & Scene lifecycle -------------------------------
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    // Transparent canvas so the CSS gradient background shows through (matching R3F <Canvas>)
+    const babylonEngine = new Engine(
+      canvas,
+      true,
+      { alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true },
+      true
+    );
+    // Match R3F dpr={[1, 2]}
+    babylonEngine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 2));
+
+    const scene = new Scene(babylonEngine);
+    scene.useRightHandedSystem = true;
+    scene.clearColor = new Color4(0, 0, 0, 0);
+    sceneRef.current = scene;
+
+    // Camera matching R3F camera={{ position: [0, 0.2, 9.5], fov: 45 }}
+    const camera = new FreeCamera('MainCamera', new Vector3(0, 0.2, 9.5), scene);
+    camera.fov = (45 * Math.PI) / 180;
+    camera.setTarget(new Vector3(0, 0.2, 0));
+
+    // Lighting rig matching R3F lights
+    const ambient = new HemisphericLight('AmbientLight', new Vector3(0, 1, 0), scene);
+    ambient.intensity = 0.45;
+    ambient.groundColor = new Color3(0.45, 0.45, 0.45);
+
+    const keyLight = new DirectionalLight('KeyLight', new Vector3(-5, -8, -5).normalize(), scene);
+    keyLight.position = new Vector3(5, 8, 5);
+    keyLight.intensity = 1.3;
+
+    const rimLight = new DirectionalLight('RimLight', new Vector3(5, -3, 4).normalize(), scene);
+    rimLight.position = new Vector3(-5, 3, -4);
+    rimLight.diffuse = Color3.FromHexString('#8ab4ff');
+    rimLight.intensity = 0.5;
+
+    const centerPoint = new PointLight('CenterPointLight', new Vector3(0, 0, 4), scene);
+    centerPoint.diffuse = Color3.FromHexString('#ffd27a');
+    centerPoint.intensity = 2.2;
+    centerPoint.range = 18;
+
+    // Root cabinet group positioned at [0, 0.2, 0]
+    const cabinetGroup = new TransformNode('CabinetGroup', scene);
+    cabinetGroup.position.set(0, 0.2, 0);
+    cabinetGroupRef.current = cabinetGroup;
+
+    // Backdrop panel at [0, 0, -1]
+    const backdrop = MeshBuilder.CreatePlane(
+      'BackdropPanel',
+      {
+        width: config.grid.reels * REEL_SPACING_X + 1.6,
+        height: config.grid.rows * ROW_SPACING_Y + 1.4,
+      },
+      scene
+    );
+    backdrop.position.set(0, 0, -1);
+    backdrop.parent = cabinetGroup;
+
+    const backdropMat = new StandardMaterial('BackdropMat', scene);
+    backdropMat.diffuseColor = Color3.FromHexString('#0f172a');
+    backdropMat.specularColor = new Color3(0.05, 0.05, 0.05);
+    backdropMat.roughness = 0.9;
+    backdrop.material = backdropMat;
+
+    // Reels
+    motionRef.current = Array.from({ length: config.grid.reels }, () => ({
+      offset: 0,
+      velocityPerFrame: 0,
+      stopped: true,
+      settling: false,
+    }));
+
+    const handles = Array.from({ length: config.grid.reels }, (_, i) =>
+      createReelNode(i, scene, cabinetGroup, config, visualOverrides)
+    );
+    reelNodesRef.current = handles;
+
+    // Per-frame reel scroll & GSAP settle observer (replaces R3F useFrame)
+    const renderObserver = scene.onBeforeRenderObservable.add(() => {
+      const dt = babylonEngine.getDeltaTime() / 1000;
+      const step = Math.min(dt, 0.05); // clamp long frames like PlayCanvas'deltaTime spikes
+
+      for (let i = 0; i < handles.length; i++) {
+        const m = motionRef.current[i];
+        const handle = handles[i];
+        if (!m || !handle) continue;
+
+        if (!m.stopped) {
+          // Integrate the legacy per-frame velocity (units/frame * 60fps).
+          m.offset += m.velocityPerFrame * 60 * step;
+          // Wrap one full cell so meshes recycle seamlessly (both directions).
+          while (m.offset >= ROW_SPACING_Y) m.offset -= ROW_SPACING_Y;
+          while (m.offset < 0) m.offset += ROW_SPACING_Y;
+          handle.root.position.y = m.offset;
+        } else if (m.settling && m.offset !== 0) {
+          // GSAP-driven settle replaces pc.Application.tween: ease the residual
+          // offset back to exact grid alignment when the reel stops.
+          gsap.to(m, {
+            offset: 0,
+            duration: 0.25,
+            ease: 'power2.out',
+            onUpdate: () => {
+              handle.root.position.y = m.offset;
+            },
+            onComplete: () => {
+              m.settling = false;
+            },
+          });
+          m.settling = false; // guard against re-launching the tween each frame
+        }
+      }
+    });
+
+    babylonEngine.runRenderLoop(() => {
+      scene.render();
+    });
+
+    const resizeObserver = new ResizeObserver(() => {
+      babylonEngine.resize();
+    });
+    resizeObserver.observe(canvas);
+
+    return () => {
+      resizeObserver.disconnect();
+      scene.onBeforeRenderObservable.remove(renderObserver);
+      paylineHandleRef.current?.dispose();
+      paylineHandleRef.current = null;
+      particlesHandleRef.current?.dispose();
+      particlesHandleRef.current = null;
+      handles.forEach((h) => h.dispose());
+      reelNodesRef.current = [];
+      backdropMat.dispose();
+      backdrop.dispose();
+      cabinetGroup.dispose();
+      cabinetGroupRef.current = null;
+      scene.dispose();
+      babylonEngine.dispose();
+      sceneRef.current = null;
+    };
+  }, [config, visualOverrides]);
+
+  const spinning = state === 'WIND_UP' || state === 'SPINNING' || state === 'REEL_STOP';
+  const showDim = highlight !== null;
+
+  // ---- Sync symbol cells with spin state, result, and highlight ----------
+  useEffect(() => {
+    const handles = reelNodesRef.current;
+    if (handles.length === 0) return;
+
+    const { rows } = config.grid;
+    const grid = result?.grid;
+
+    handles.forEach((handle, reelIdx) => {
+      const strip = config.reelStrips[reelIdx];
+      const highlightedRow = highlight ? highlight.rowByReel[reelIdx] : -1;
+      const dim = showDim && highlightedRow < 0;
+
+      for (let r = 0; r < rows; r++) {
+        // While spinning show pseudo-random filler from the strip; when stopped
+        // show the evaluated grid window.
+        const symbol =
+          spinning || !grid
+            ? strip[(r * 7 + reelIdx * 3) % strip.length]
+            : grid[reelIdx][r];
+
+        handle.cells[r]?.update({
+          symbol,
+          specials: config.specialSymbols,
+          overrides: visualOverrides,
+          highlight: highlightedRow === r,
+          dim,
+        });
+      }
+    });
+  }, [config, result, spinning, highlight, showDim, visualOverrides]);
+
+  // ---- Sync winning payline polyline -------------------------------------
+  useEffect(() => {
+    paylineHandleRef.current?.dispose();
+    paylineHandleRef.current = null;
+
+    const scene = sceneRef.current;
+    const cabinetGroup = cabinetGroupRef.current;
+    if (!scene || !cabinetGroup || !highlight || !result || spinning) return;
+
+    paylineHandleRef.current = buildPaylineMeshes(
+      scene,
+      cabinetGroup,
+      config,
+      highlight.rowByReel
+    );
+
+    return () => {
+      paylineHandleRef.current?.dispose();
+      paylineHandleRef.current = null;
+    };
+  }, [config, highlight, result, spinning]);
+
+  // ---- Sync floating particles -------------------------------------------
+  const showParticles = particlesEnabled ?? config.floatingParticles?.enabled ?? false;
+  useEffect(() => {
+    particlesHandleRef.current?.dispose();
+    particlesHandleRef.current = null;
+
+    const scene = sceneRef.current;
+    if (!scene) return;
+
+    particlesHandleRef.current = createFloatingParticles(scene, {
+      config: config.floatingParticles,
+      enabled: showParticles,
+    });
+
+    return () => {
+      particlesHandleRef.current?.dispose();
+      particlesHandleRef.current = null;
+    };
+  }, [config, showParticles]);
   // ---- engine <-> react wiring -------------------------------------------
   useEffect(() => {
     const offs: (() => void)[] = [];
@@ -286,6 +535,7 @@ export function SlotMachine({
         if (to === 'IDLE') setHighlight(null);
       })
     );
+
     // Legacy phase events (windUp -> forward -> reverse drift) are surfaced
     // for presentation use (e.g. dust/pitch effects); the reels themselves
     // follow engine.reelVelocityAt(), which is the same curve analytically.
@@ -383,9 +633,6 @@ export function SlotMachine({
     }
   }, [engine, autoStart]);
 
-  const spinning = state === 'WIND_UP' || state === 'SPINNING' || state === 'REEL_STOP';
-  const showDim = highlight !== null;
-
   const pickBonus = () => {
     const range = config.features.bonusGame?.prizeMultiplierRange ?? { min: 1, max: 5 };
     const mult = range.min + Math.random() * (range.max - range.min);
@@ -395,44 +642,10 @@ export function SlotMachine({
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100vh', background: 'linear-gradient(#150a2e, #2d1b4e)' }}>
-      <Canvas camera={{ position: [0, 0.2, 9.5], fov: 45 }} dpr={[1, 2]}>
-        <ambientLight intensity={0.45} />
-        <directionalLight position={[5, 8, 5]} intensity={1.3} />
-        <directionalLight position={[-5, 3, -4]} intensity={0.5} color="#8ab4ff" />
-        <pointLight position={[0, 0, 4]} intensity={30} color="#ffd27a" distance={18} decay={2} />
-
-        <group position={[0, 0.2, 0]}>
-          {Array.from({ length: config.grid.reels }, (_, i) => (
-            <Reel
-              key={`${config.name}-${i}`}
-              index={i}
-              config={config}
-              motionRef={motionRef}
-              result={result}
-              spinning={spinning}
-              highlightedRow={highlight ? highlight.rowByReel[i] : -1}
-              dimNonWinning={showDim}
-              overrides={visualOverrides}
-            />
-          ))}
-
-          {/* Winning payline polyline — replaces the legacy drawPayLine
-              immediate-mode line rendering on the HUD render target. */}
-          {highlight && result && !spinning && (
-            <PaylineLine config={config} rows={highlight.rowByReel} />
-          )}
-
-          {/* backdrop panel */}
-          <mesh position={[0, 0, -1]}>
-            <planeGeometry args={[config.grid.reels * REEL_SPACING_X + 1.6, config.grid.rows * ROW_SPACING_Y + 1.4]} />
-            <meshStandardMaterial color="#0f172a" roughness={0.9} metalness={0.05} />
-          </mesh>
-        </group>
-        <FloatingParticles
-          config={config.floatingParticles}
-          enabled={particlesEnabled ?? config.floatingParticles?.enabled ?? false}
-        />
-      </Canvas>
+      <canvas
+        ref={canvasRef}
+        style={{ display: 'block', width: '100%', height: '100%', outline: 'none' }}
+      />
 
       {/* ---- DOM HUD (replaces the legacy immediate-mode sprite HUD) ---- */}
       <div style={hudPanel}>
