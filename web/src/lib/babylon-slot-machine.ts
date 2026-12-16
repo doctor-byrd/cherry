@@ -226,6 +226,8 @@ export class BabylonSlotMachine {
 
   private buildReels(): void {
     const { reels, rows } = this.config.grid;
+    // PlayCanvas uses 5 rows per spinning column (1 buffer top, 3 visible, 1 buffer bottom)
+    const poolCount = rows + 2;
 
     for (let r = 0; r < reels; r++) {
       const x = reelX(r, reels);
@@ -245,16 +247,22 @@ export class BabylonSlotMachine {
       barMat.diffuseColor = Color3.FromHexString('#1e293b');
       colBar.material = barMat;
 
-      // Extra buffer rows above & below for seamless wrap-around scrolling
+      // 5 cells per reel centered around y = 0:
+      // idx 0 -> y = +3.2 (top buffer, legacy 6.2)
+      // idx 1 -> y = +1.6 (top visible row, legacy 4.6)
+      // idx 2 -> y =  0.0 (mid visible row, legacy 3.0)
+      // idx 3 -> y = -1.6 (bot visible row, legacy 1.4)
+      // idx 4 -> y = -3.2 (bot buffer, legacy -0.2)
       const strip = this.config.reelStrips[r];
       const cells: ProceduralSymbolHandle[] = [];
-      for (let row = -1; row <= rows; row++) {
-        const symId = strip[(row + strip.length + r * 3) % strip.length];
+      for (let idx = 0; idx < poolCount; idx++) {
+        const symId = strip[(idx + r * 3) % strip.length];
+        const yPos = ((poolCount - 1) / 2 - idx) * ROW_SPACING_Y;
         const cell = createProceduralSymbol(
-          `Symbol_${r}_${row}`,
+          `Symbol_${r}_${idx}`,
           symId,
           this.config.specialSymbols,
-          new Vector3(x, rowY(row, rows), 0),
+          new Vector3(x, yPos, 0),
           colRoot,
           this.scene
         );
@@ -284,41 +292,34 @@ export class BabylonSlotMachine {
       });
     }
 
-    const { rows } = this.config.grid;
+    const poolCount = this.config.grid.rows + 2;
+    const halfSpan = (poolCount * ROW_SPACING_Y) / 2; // 4.0 units (top +4.0, bottom -4.0)
+    const fullSpan = poolCount * ROW_SPACING_Y;      // 8.0 units
 
     this.reelColumns.forEach((col, reelIdx) => {
       if (!col.stopped) {
-        col.offset += col.velocityPerFrame * 60 * dt;
-        while (col.offset >= ROW_SPACING_Y) {
-          col.offset -= ROW_SPACING_Y;
-          this.cycleSpinningStripSymbols(col, reelIdx);
-        }
-        while (col.offset < 0) {
-          col.offset += ROW_SPACING_Y;
-          this.cycleSpinningStripSymbols(col, reelIdx);
-        }
-        col.root.position.y = col.offset;
-      } else if (col.settling && col.offset !== 0) {
-        col.settling = false;
-        gsap.to(col, {
-          offset: 0,
-          duration: 0.24,
-          ease: 'back.out(1.7)',
-          onUpdate: () => {
-            col.root.position.y = col.offset;
-          },
+        const deltaY = col.velocityPerFrame * 60 * dt;
+        const strip = this.config.reelStrips[reelIdx];
+
+        col.cells.forEach((cell) => {
+          cell.root.position.y += deltaY;
+
+          // Downward (-Y) main spin wrap: bottom exits -4.0 -> respawns at +4.0
+          if (cell.root.position.y <= -halfSpan) {
+            cell.root.position.y += fullSpan;
+            const nextSym = strip[Math.floor(Math.random() * strip.length)];
+            cell.setSymbol(nextSym);
+          }
+          // Upward (+Y) wind-up wrap: top exits +4.0 -> respawns at -4.0
+          else if (cell.root.position.y > halfSpan) {
+            cell.root.position.y -= fullSpan;
+            const nextSym = strip[Math.floor(Math.random() * strip.length)];
+            cell.setSymbol(nextSym);
+          }
         });
       }
 
       col.cells.forEach((cell) => cell.tick(this.elapsedClock));
-    });
-  }
-
-  private cycleSpinningStripSymbols(col: ReelColumnVisual, reelIdx: number): void {
-    const strip = this.config.reelStrips[reelIdx];
-    const randStart = Math.floor(Math.random() * strip.length);
-    col.cells.forEach((cell, idx) => {
-      cell.setSymbol(strip[(randStart + idx) % strip.length]);
     });
   }
 
@@ -819,17 +820,21 @@ export class BabylonSlotMachine {
         const col = this.reelColumns[reelIndex];
         if (!col) return;
         col.stopped = true;
-        col.settling = true;
+        col.settling = false;
         col.velocityPerFrame = 0;
 
-        // Lock visible rows (cell indices 1..rows) to the evaluated stop symbols
+        const poolCount = this.config.grid.rows + 2;
         const strip = this.config.reelStrips[reelIndex];
-        col.cells.forEach((cell, cellIdx) => {
-          const logicalRow = cellIdx - 1;
-          if (logicalRow >= 0 && logicalRow < stops.length) {
-            cell.setSymbol(stops[logicalRow]);
+
+        col.cells.forEach((cell, idx) => {
+          // Exact grid slot alignment (matches PlayCanvas removeSpinAnimSymbols)
+          cell.root.position.y = ((poolCount - 1) / 2 - idx) * ROW_SPACING_Y;
+
+          const visibleRow = idx - 1; // idx 1, 2, 3 -> visible rows 0, 1, 2
+          if (visibleRow >= 0 && visibleRow < stops.length) {
+            cell.setSymbol(stops[visibleRow]);
           } else {
-            cell.setSymbol(strip[cellIdx % strip.length]);
+            cell.setSymbol(strip[Math.floor(Math.random() * strip.length)]);
           }
         });
       }),

@@ -1,5 +1,3 @@
-// slot-core.ts - Section 1 of 5
-
 import type {
   LineWin,
   SlotEngineEvents,
@@ -273,24 +271,28 @@ export class SlotCoreEngine {
     this.onAllReelsStopped();
   }
 
-  // ---- Analytic Reel Velocity Curve (Legacy PlayCanvas @ 60fps) ------------
+  // ---- Analytic Reel Velocity Curve (Exact PlayCanvas @ 60fps Port) --------
 
   public getReelVelocityAt(elapsedSeconds: number): number {
     const {
-      windUpMaxSpeed,
       spinningMaxSpeed,
       velocityIncrementUp,
       velocityIncrementDown,
     } = this.config.physics;
     const frames = elapsedSeconds * 60;
-    // Wind up: accelerate in wind-up direction for first ~10 frames
-    const windUpFrames = Math.min(frames, 10);
-    const vWind = Math.max(windUpMaxSpeed, -velocityIncrementUp * windUpFrames);
-    if (frames <= 10) return vWind;
 
-    // Decelerate past 0 into main spin velocity capped at spinningMaxSpeed
+    // Phase 1: "WIND UP" (frames 0..10)
+    // Starts at 0 and increments by +0.005/frame for 10 frames (nudge UP in +Y)
+    if (frames <= 10) {
+      return Math.min(spinningMaxSpeed, velocityIncrementUp * frames);
+    }
+
+    // Phase 2: "SPINNING" (frame 10+)
+    // Starts from peak wind-up velocity (+0.05) and decrements by -0.008/frame,
+    // crossing 0 into a downward (-Y) drop capped at -0.5 (-spinningMaxSpeed)
+    const peakWindUp = Math.min(spinningMaxSpeed, velocityIncrementUp * 10);
     const spinFrames = frames - 10;
-    return Math.min(spinningMaxSpeed, vWind + velocityIncrementDown * spinFrames);
+    return Math.max(-spinningMaxSpeed, peakWindUp - velocityIncrementDown * spinFrames);
   }
 
   // ---- Frame Tick (drive from Babylon onBeforeRenderObservable) ------------
