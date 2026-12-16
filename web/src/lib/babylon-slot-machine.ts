@@ -194,6 +194,7 @@ export class BabylonSlotMachine {
     const { reels, rows } = this.config.grid;
     const width = reels * REEL_SPACING_X + 1.6;
     const height = rows * ROW_SPACING_Y + 1.4;
+    const visibleHalfH = (rows * ROW_SPACING_Y) / 2; // 2.4 units
 
     const backPlate = MeshBuilder.CreateBox(
       'CabinetBack',
@@ -208,25 +209,52 @@ export class BabylonSlotMachine {
     backMat.specularColor = new Color3(0.1, 0.1, 0.15);
     backPlate.material = backMat;
 
-    // Gold outer trim frame
+    // Top & bottom cabinet hoods that frame the 3-row window
+    const hoodHeight = 0.9;
+    const topHood = MeshBuilder.CreateBox(
+      'CabinetHoodTop',
+      { width: width + 0.3, height: hoodHeight, depth: 1.5 },
+      this.scene
+    );
+    topHood.position.set(0, visibleHalfH + hoodHeight / 2 + 0.15, -0.25);
+    topHood.material = backMat;
+    topHood.parent = this.cabinetRoot;
+
+    const botHood = MeshBuilder.CreateBox(
+      'CabinetHoodBot',
+      { width: width + 0.3, height: hoodHeight, depth: 1.5 },
+      this.scene
+    );
+    botHood.position.set(0, -(visibleHalfH + hoodHeight / 2 + 0.15), -0.25);
+    botHood.material = backMat;
+    botHood.parent = this.cabinetRoot;
+
+    // Gold outer trim strips along the window edges
     const trimMat = new StandardMaterial('CabinetTrimMat', this.scene);
     trimMat.diffuseColor = Color3.FromHexString(this.config.theme.accentColor);
     trimMat.emissiveColor = Color3.FromHexString(this.config.theme.accentColor).scale(0.25);
 
-    const topBar = MeshBuilder.CreateBox('TrimTop', { width: width + 0.3, height: 0.18, depth: 0.45 }, this.scene);
-    topBar.position.set(0, height / 2 + 0.05, -0.85);
+    const topBar = MeshBuilder.CreateBox(
+      'TrimTop',
+      { width: width + 0.35, height: 0.14, depth: 1.55 },
+      this.scene
+    );
+    topBar.position.set(0, visibleHalfH + 0.15, -0.25);
     topBar.material = trimMat;
     topBar.parent = this.cabinetRoot;
 
-    const botBar = MeshBuilder.CreateBox('TrimBot', { width: width + 0.3, height: 0.18, depth: 0.45 }, this.scene);
-    botBar.position.set(0, -height / 2 - 0.05, -0.85);
+    const botBar = MeshBuilder.CreateBox(
+      'TrimBot',
+      { width: width + 0.35, height: 0.14, depth: 1.55 },
+      this.scene
+    );
+    botBar.position.set(0, -(visibleHalfH + 0.15), -0.25);
     botBar.material = trimMat;
     botBar.parent = this.cabinetRoot;
   }
 
   private buildReels(): void {
     const { reels, rows } = this.config.grid;
-    // PlayCanvas uses 5 rows per spinning column (1 buffer top, 3 visible, 1 buffer bottom)
     const poolCount = rows + 2;
 
     for (let r = 0; r < reels; r++) {
@@ -234,10 +262,9 @@ export class BabylonSlotMachine {
       const colRoot = new TransformNode(`Reel_${r}`, this.scene);
       colRoot.parent = this.cabinetRoot;
 
-      // Column backing bar
       const colBar = MeshBuilder.CreateBox(
         `ReelBar_${r}`,
-        { width: REEL_SPACING_X * 0.92, height: rows * ROW_SPACING_Y + 0.35, depth: 0.25 },
+        { width: REEL_SPACING_X * 0.92, height: rows * ROW_SPACING_Y + 0.25, depth: 0.25 },
         this.scene
       );
       colBar.position.set(x, 0, -0.65);
@@ -247,12 +274,6 @@ export class BabylonSlotMachine {
       barMat.diffuseColor = Color3.FromHexString('#1e293b');
       colBar.material = barMat;
 
-      // 5 cells per reel centered around y = 0:
-      // idx 0 -> y = +3.2 (top buffer, legacy 6.2)
-      // idx 1 -> y = +1.6 (top visible row, legacy 4.6)
-      // idx 2 -> y =  0.0 (mid visible row, legacy 3.0)
-      // idx 3 -> y = -1.6 (bot visible row, legacy 1.4)
-      // idx 4 -> y = -3.2 (bot buffer, legacy -0.2)
       const strip = this.config.reelStrips[r];
       const cells: ProceduralSymbolHandle[] = [];
       for (let idx = 0; idx < poolCount; idx++) {
@@ -266,6 +287,9 @@ export class BabylonSlotMachine {
           colRoot,
           this.scene
         );
+        // Hide top & bottom buffer rows at rest so only the 3 visible rows show
+        const isVisibleRow = idx >= 1 && idx <= rows;
+        cell.root.setEnabled(isVisibleRow);
         cells.push(cell);
       }
 
@@ -292,9 +316,11 @@ export class BabylonSlotMachine {
       });
     }
 
-    const poolCount = this.config.grid.rows + 2;
-    const halfSpan = (poolCount * ROW_SPACING_Y) / 2; // 4.0 units (top +4.0, bottom -4.0)
-    const fullSpan = poolCount * ROW_SPACING_Y;      // 8.0 units
+    const { rows } = this.config.grid;
+    const poolCount = rows + 2;
+    const halfSpan = (poolCount * ROW_SPACING_Y) / 2; // 4.0
+    const fullSpan = poolCount * ROW_SPACING_Y;      // 8.0
+    const visibleClipY = (rows * ROW_SPACING_Y) / 2 + 0.35; // 2.75
 
     this.reelColumns.forEach((col, reelIdx) => {
       if (!col.stopped) {
@@ -304,18 +330,16 @@ export class BabylonSlotMachine {
         col.cells.forEach((cell) => {
           cell.root.position.y += deltaY;
 
-          // Downward (-Y) main spin wrap: bottom exits -4.0 -> respawns at +4.0
           if (cell.root.position.y <= -halfSpan) {
             cell.root.position.y += fullSpan;
-            const nextSym = strip[Math.floor(Math.random() * strip.length)];
-            cell.setSymbol(nextSym);
-          }
-          // Upward (+Y) wind-up wrap: top exits +4.0 -> respawns at -4.0
-          else if (cell.root.position.y > halfSpan) {
+            cell.setSymbol(strip[Math.floor(Math.random() * strip.length)]);
+          } else if (cell.root.position.y > halfSpan) {
             cell.root.position.y -= fullSpan;
-            const nextSym = strip[Math.floor(Math.random() * strip.length)];
-            cell.setSymbol(nextSym);
+            cell.setSymbol(strip[Math.floor(Math.random() * strip.length)]);
           }
+
+          // Only render symbols while they are inside the cabinet window
+          cell.root.setEnabled(Math.abs(cell.root.position.y) <= visibleClipY);
         });
       }
 
@@ -823,15 +847,18 @@ export class BabylonSlotMachine {
         col.settling = false;
         col.velocityPerFrame = 0;
 
-        const poolCount = this.config.grid.rows + 2;
+        const { rows } = this.config.grid;
+        const poolCount = rows + 2;
         const strip = this.config.reelStrips[reelIndex];
 
         col.cells.forEach((cell, idx) => {
-          // Exact grid slot alignment (matches PlayCanvas removeSpinAnimSymbols)
           cell.root.position.y = ((poolCount - 1) / 2 - idx) * ROW_SPACING_Y;
 
-          const visibleRow = idx - 1; // idx 1, 2, 3 -> visible rows 0, 1, 2
-          if (visibleRow >= 0 && visibleRow < stops.length) {
+          const visibleRow = idx - 1;
+          const isVisible = visibleRow >= 0 && visibleRow < stops.length;
+          cell.root.setEnabled(isVisible);
+
+          if (isVisible) {
             cell.setSymbol(stops[visibleRow]);
           } else {
             cell.setSymbol(strip[Math.floor(Math.random() * strip.length)]);
