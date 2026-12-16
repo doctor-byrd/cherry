@@ -1,10 +1,12 @@
 import {
   Animation,
   AudioEngineV2,
+  BackEase,
   Color3,
   Color4,
   CreateAudioEngineAsync,
   DirectionalLight,
+  EasingFunction,
   Engine,
   FreeCamera,
   HemisphericLight,
@@ -1039,6 +1041,8 @@ export class BabylonSlotMachine {
         this.spinClock = 0;
         this.clearPaylineHighlight();
         this.reelColumns.forEach((col) => {
+          this.scene.stopAnimation(col.root); // Stop any leftover bounce
+          col.root.position.y = 0;            // Reset reel root to rest
           col.stopped = false;
           col.settling = false;
           col.velocityPerFrame = 0;
@@ -1048,7 +1052,7 @@ export class BabylonSlotMachine {
         const col = this.reelColumns[reelIndex];
         if (!col) return;
         col.stopped = true;
-        col.settling = false;
+        col.settling = true;
         col.velocityPerFrame = 0;
 
         const { rows } = this.config.grid;
@@ -1068,6 +1072,25 @@ export class BabylonSlotMachine {
             cell.setSymbol(strip[Math.floor(Math.random() * strip.length)]);
           }
         });
+
+        // Physical overshoot & spring-back bounce using Babylon's BackEase
+        const ease = new BackEase(1.8); // Higher = deeper overshoot bounce
+        ease.setEasingMode(EasingFunction.EASINGMODE_EASEOUT);
+
+        Animation.CreateAndStartAnimation(
+          `ReelBounce_${reelIndex}`,
+          col.root,
+          'position.y',
+          60,
+          16,     // ~0.26s snappy bounce duration
+          -0.28,  // Start slightly overshot downward (in world units)
+          0,      // Settle cleanly at 0
+          Animation.ANIMATIONLOOPMODE_CONSTANT,
+          ease,
+          () => {
+            col.settling = false;
+          }
+        );
       }),
       this.core.on('payline:highlight', ({ win }) => {
         this.showPaylineHighlight(win);
