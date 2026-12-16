@@ -1,7 +1,9 @@
 import {
   Animation,
+  AudioEngineV2,
   Color3,
   Color4,
+  CreateAudioEngineAsync,
   DirectionalLight,
   Engine,
   FreeCamera,
@@ -10,7 +12,7 @@ import {
   MeshBuilder,
   PointLight,
   Scene,
-  Sound,
+  StaticSound,
   StandardMaterial,
   TransformNode,
   Vector3,
@@ -89,12 +91,16 @@ export class BabylonSlotMachine {
   private readonly config: SlotMachineConfig;
   private readonly cabinetRoot: TransformNode;
   private readonly reelColumns: ReelColumnVisual[] = [];
-  private sounds: Partial<Record<SlotEngineEvents['sound:cue']['cue'], Sound>> = {};
   private readonly unsubscribers: (() => void)[] = [];
 
   private paylineRoot: TransformNode | null = null;
   private paylineMeshes: Mesh[] = [];
   private paylineMat: StandardMaterial | null = null;
+
+  private sounds: Partial<Record<SlotEngineEvents['sound:cue']['cue'], StaticSound>> = {};
+  private audioEngine: AudioEngineV2 | null = null;
+  private audioCtx: AudioContext | null = null;
+  private muted = false; 
 
   private ambientParticles: AmbientParticle[] = [];
   private coinParticles: CoinParticle[] = [];
@@ -121,6 +127,8 @@ export class BabylonSlotMachine {
       true
     );
     this.engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 2));
+
+    void this.setupAudio();
 
     this.scene = new Scene(this.engine);
     this.scene.useRightHandedSystem = true;
@@ -165,7 +173,7 @@ export class BabylonSlotMachine {
       this.buildAmbientParticles();
     }
 
-    // 5. Pure @babylonjs/gui HUD & Modals (Zero External Sprites/Fonts)
+    // 5. Pure @babylonjs/gui HUD & Modals
     this.guiTexture = AdvancedDynamicTexture.CreateFullscreenUI('SlotHUD', true, this.scene);
     this.buildHudAndModals(onSoundCue);
 
@@ -192,7 +200,26 @@ export class BabylonSlotMachine {
     this.resizeObserver.observe(canvas);
   }
 
-  private initSounds(): void {
+
+  private async setupAudio(): Promise<void> {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    this.audioCtx = new AudioCtx();
+
+    // Pass our AudioContext into AudioEngineV2 & disable Babylon's default unmute button
+    this.audioEngine = await CreateAudioEngineAsync({
+      audioContext: this.audioCtx,
+      disableDefaultUI: true,
+    });
+  }
+
+  private async initSounds(): Promise<void> {
+    if (!this.audioEngine) {
+      await this.setupAudio();
+    }
+    if (!this.audioEngine) return;
+
     const soundFiles: Record<SlotEngineEvents['sound:cue']['cue'], string> = {
       click: '/sounds/click.mp3',
       reelStart: '/sounds/spin-start.mp3',
@@ -206,13 +233,105 @@ export class BabylonSlotMachine {
     };
 
     for (const [cue, url] of Object.entries(soundFiles)) {
-      this.sounds[cue as SlotEngineEvents['sound:cue']['cue']] = new Sound(
-        `Sound_${cue}`,
-        url,
-        this.scene,
-        null, // optional onReady callback
-        { loop: false, autoplay: false, volume: 0.7 }
-      );
+      this.sounds[cue as SlotEngineEvents['sound:cue']['cue']] =
+        await this.audioEngine.createSoundAsync(`Sound_${cue}`, url);
+    }
+  }
+
+  private playCue(cue: SlotEngineEvents['sound:cue']['cue']): void {
+    if (this.muted) return;
+    const loadedSound = this.sounds[cue];
+    if (loadedSound) {
+      loadedSound.play();
+    } else {
+      this.playSynthCue(cue);
+    }
+  }
+
+  private playSynthCue(cue: SlotEngineEvents['sound:cue']['cue']): void {
+    if (!this.audioCtx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.audioCtx = new AudioCtx();
+    }
+
+    if (this.audioCtx.state === 'suspended') {
+      void this.audioCtx.resume();
+    }
+    if (this.audioEngine) {
+      void this.audioEngine.unlockAsync();
+    }
+
+    const ctx = this.audioCtx;
+    const now = ctx.currentTime;
+
+    const playTone = (
+      freqStart: number,
+      freqEnd: number,
+      duration: number,
+      type: OscillatorType = 'sine',
+      gainPeak = 0.14,
+      delay = 0
+    ) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, now + delay);
+      if (freqEnd !== freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(freqEnd, now + delay + duration);
+      }
+
+      gain.gain.setValueAtTime(0.001, now + delay);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + delay + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + duration);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + delay);
+      osc.stop(now + delay + duration + 0.02);
+    };
+
+    switch (cue) {
+      case 'click':
+        playTone(800, 480, 0.045, 'triangle', 0.12);
+        break;
+      case 'reelStart':
+        playTone(180, 540, 0.24, 'sawtooth', 0.09);
+        break;
+      case 'reelStop':
+        playTone(155, 68, 0.11, 'square', 0.14);
+        break;
+      case 'nearMiss':
+        playTone(440, 466.16, 0.16, 'triangle', 0.14, 0);
+        playTone(554.37, 622.25, 0.26, 'triangle', 0.16, 0.14);
+        break;
+      case 'winSmall':
+        [523.25, 659.25, 783.99].forEach((freq, i) => {
+          playTone(freq, freq, 0.16, 'triangle', 0.14, i * 0.07);
+        });
+        break;
+      case 'winMedium':
+        [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+          playTone(freq, freq, 0.2, 'triangle', 0.16, i * 0.075);
+        });
+        break;
+      case 'winBig':
+        [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98].forEach((freq, i) => {
+          playTone(freq, freq * 1.01, 0.28, 'triangle', 0.17, i * 0.08);
+          playTone(freq * 0.5, freq * 0.5, 0.28, 'sine', 0.12, i * 0.08);
+        });
+        break;
+      case 'freeSpins':
+        [587.33, 739.99, 880, 1174.66, 1479.98].forEach((freq, i) => {
+          playTone(freq, freq * 1.03, 0.26, 'sine', 0.15, i * 0.085);
+        });
+        break;
+      case 'coinBurst':
+        [1318.5, 1760, 2093, 2637, 2093].forEach((freq, i) => {
+          playTone(freq, freq * 1.02, 0.14, 'sine', 0.12, i * 0.055);
+        });
+        break;
     }
   }
 
@@ -625,6 +744,37 @@ export class BabylonSlotMachine {
     balanceText.fontWeight = 'bold';
     topRight.addControl(balanceText);
 
+    // ---- Mute Toggle Button (to the left of TopRightHud) ------------------
+    const muteBtn = Button.CreateSimpleButton('MuteBtn', 'SOUND: ON');
+    muteBtn.width = '88px';
+    muteBtn.height = '54px';
+    muteBtn.cornerRadius = 12;
+    muteBtn.color = '#f8fafc';
+    muteBtn.thickness = 1;
+    muteBtn.background = 'rgba(15, 23, 42, 0.8)';
+    muteBtn.fontSize = 13;
+    muteBtn.fontWeight = 'bold';
+    muteBtn.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    muteBtn.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    muteBtn.left = '-316px'; // 16px margin + 290px TopRightHud + 10px gap
+    muteBtn.top = '16px';
+    ui.addControl(muteBtn);
+
+    muteBtn.onPointerUpObservable.add(() => {
+      this.muted = !this.muted;
+      if (this.audioEngine) {
+        this.audioEngine.volume = this.muted ? 0 : 1;
+      }
+      muteBtn.textBlock!.text = this.muted ? 'SOUND: OFF' : 'SOUND: ON';
+      muteBtn.color = this.muted ? '#94a3b8' : '#f8fafc';
+      muteBtn.background = this.muted ? 'rgba(30, 41, 59, 0.65)' : 'rgba(15, 23, 42, 0.8)';
+
+      if (!this.muted) {
+        this.playCue('click');
+        onSoundCue?.('click');
+      }
+    });
+
     // ---- Bottom Control Bar -----------------------------------------------
     const bottomBar = new Rectangle('BottomControls');
     bottomBar.width = '780px';
@@ -814,20 +964,24 @@ export class BabylonSlotMachine {
     });
 
     paytableBtn.onPointerUpObservable.add(() => {
+      this.playCue('click');
       onSoundCue?.('click');
       renderPayPage(1);
       paytableModal.isVisible = true;
     });
 
     prevPageBtn.onPointerUpObservable.add(() => {
+      this.playCue('click');
       onSoundCue?.('click');
       renderPayPage(payPage === 1 ? 3 : payPage - 1);
     });
     nextPageBtn.onPointerUpObservable.add(() => {
+      this.playCue('click');
       onSoundCue?.('click');
       renderPayPage(payPage === 3 ? 1 : payPage + 1);
     });
     closePayBtn.onPointerUpObservable.add(() => {
+      this.playCue('click');
       onSoundCue?.('click');
       paytableModal.isVisible = false;
     });
@@ -922,7 +1076,7 @@ export class BabylonSlotMachine {
         if (cue === 'coinBurst') {
           this.spawnCoinBurst(30);
         }
-        this.sounds[cue]?.play();
+        this.playCue(cue);
         onSoundCue?.(cue);
       })
     );
@@ -949,6 +1103,14 @@ export class BabylonSlotMachine {
 
     Object.values(this.sounds).forEach((sound) => sound?.dispose());
     this.sounds = {};
+
+    this.audioEngine?.dispose();
+    this.audioEngine = null;
+
+    if (this.audioCtx && this.audioCtx.state !== 'closed') {
+      void this.audioCtx.close();
+    }
+    this.audioCtx = null;
 
     this.coinParticles.forEach((c) => c.mesh.dispose());
     this.coinParticles.length = 0;
