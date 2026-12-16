@@ -1,5 +1,3 @@
-// lucky-charms.config.ts
-
 import type { SlotMachineConfig } from './slot-types';
 
 const REEL_1_STRIP = Array.of(

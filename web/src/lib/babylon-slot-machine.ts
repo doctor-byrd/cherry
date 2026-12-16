@@ -1,4 +1,5 @@
 import {
+  Animation,
   Color3,
   Color4,
   DirectionalLight,
@@ -9,6 +10,7 @@ import {
   MeshBuilder,
   PointLight,
   Scene,
+  Sound,
   StandardMaterial,
   TransformNode,
   Vector3,
@@ -21,7 +23,6 @@ import {
   StackPanel,
   TextBlock,
 } from '@babylonjs/gui';
-import gsap from 'gsap';
 import { createSeededRng, SlotCoreEngine } from './slot-core';
 import { createProceduralSymbol } from './babylon-symbols';
 import type { LineWin, SlotEngineEvents, SlotMachineConfig, SymbolId } from './slot-types';
@@ -88,6 +89,7 @@ export class BabylonSlotMachine {
   private readonly config: SlotMachineConfig;
   private readonly cabinetRoot: TransformNode;
   private readonly reelColumns: ReelColumnVisual[] = [];
+  private sounds: Partial<Record<SlotEngineEvents['sound:cue']['cue'], Sound>> = {};
   private readonly unsubscribers: (() => void)[] = [];
 
   private paylineRoot: TransformNode | null = null;
@@ -189,6 +191,31 @@ export class BabylonSlotMachine {
     });
     this.resizeObserver.observe(canvas);
   }
+
+  private initSounds(): void {
+    const soundFiles: Record<SlotEngineEvents['sound:cue']['cue'], string> = {
+      click: '/sounds/click.mp3',
+      reelStart: '/sounds/spin-start.mp3',
+      reelStop: '/sounds/reel-stop.mp3',
+      nearMiss: '/sounds/win.mp3',
+      winSmall: '/sounds/win.mp3',
+      winMedium: '/sounds/win.mp3',
+      winBig: '/sounds/win.mp3',
+      freeSpins: '/sounds/win.mp3',
+      coinBurst: '/sounds/coin-burst.mp3',
+    };
+
+    for (const [cue, url] of Object.entries(soundFiles)) {
+      this.sounds[cue as SlotEngineEvents['sound:cue']['cue']] = new Sound(
+        `Sound_${cue}`,
+        url,
+        this.scene,
+        null, // optional onReady callback
+        { loop: false, autoplay: false, volume: 0.7 }
+      );
+    }
+  }
+
 
   private buildCabinetBacking(): void {
     const { reels, rows } = this.config.grid;
@@ -450,12 +477,36 @@ export class BabylonSlotMachine {
 
   private updateAmbientParticles(dt: number): void {
     const t = this.elapsedClock;
-    this.ambientParticles.forEach((p) => {
+    this.ambientParticles.forEach((p, i) => { // <-- Add index 'i' for unique animation names
       p.age += dt;
       if (p.age >= p.lifetime) {
         p.age = 0;
         p.lifetime = 6 + Math.random() * 6;
-        gsap.fromTo(Array.of(p.leftMat, p.rightMat), { alpha: 0 }, { alpha: 0.8, duration: 0.45 });
+
+        const fps = 60;
+        const totalFrames = Math.round(0.45 * fps); // 27 frames (~0.45s)
+
+        Animation.CreateAndStartAnimation(
+          `ambFadeL_${i}`,
+          p.leftMat,
+          'alpha',
+          fps,
+          totalFrames,
+          0,
+          0.8,
+          Animation.ANIMATIONLOOPMODE_CONSTANT
+        );
+
+        Animation.CreateAndStartAnimation(
+          `ambFadeR_${i}`,
+          p.rightMat,
+          'alpha',
+          fps,
+          totalFrames,
+          0,
+          0.8,
+          Animation.ANIMATIONLOOPMODE_CONSTANT
+        );
       }
       p.root.position.x = Math.sin(t * 0.65 + p.seed * 2.1) * 4.6;
       p.root.position.y = Math.sin(t * 1.3 + p.seed) * 0.45 + Math.cos(t * 0.35 + p.seed) * 1.8;
@@ -767,7 +818,6 @@ export class BabylonSlotMachine {
       renderPayPage(1);
       paytableModal.isVisible = true;
     });
-// babylon-slot-machine.ts - Final Section
 
     prevPageBtn.onPointerUpObservable.add(() => {
       onSoundCue?.('click');
@@ -872,6 +922,7 @@ export class BabylonSlotMachine {
         if (cue === 'coinBurst') {
           this.spawnCoinBurst(30);
         }
+        this.sounds[cue]?.play();
         onSoundCue?.(cue);
       })
     );
@@ -884,20 +935,20 @@ export class BabylonSlotMachine {
 
     this.clearPaylineHighlight();
     this.reelColumns.forEach((col) => {
-      gsap.killTweensOf(col);
       col.cells.forEach((cell) => cell.dispose());
       col.root.dispose();
     });
     this.reelColumns.length = 0;
 
     this.ambientParticles.forEach((p) => {
-      gsap.killTweensOf(p.leftMat);
-      gsap.killTweensOf(p.rightMat);
       p.leftMat.dispose();
       p.rightMat.dispose();
       p.root.dispose();
     });
     this.ambientParticles.length = 0;
+
+    Object.values(this.sounds).forEach((sound) => sound?.dispose());
+    this.sounds = {};
 
     this.coinParticles.forEach((c) => c.mesh.dispose());
     this.coinParticles.length = 0;
