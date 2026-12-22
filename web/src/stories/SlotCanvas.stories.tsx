@@ -1,10 +1,10 @@
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { SlotCanvas } from '../components/SlotCanvas';
 import { LUCKY_CHARMS_CONFIG } from '../lib/lucky-charms.config';
 import type { SlotMachineConfig } from '../lib/slot-types';
 
 const meta: Meta<typeof SlotCanvas> = {
-  title: 'Web/Games/BabylonSlotMachine',
+  title: 'Web/Games/GalaceanSlotMachine',
   component: SlotCanvas,
   parameters: {
     layout: 'fullscreen',
@@ -22,7 +22,7 @@ const meta: Meta<typeof SlotCanvas> = {
 export default meta;
 type Story = StoryObj<typeof SlotCanvas>;
 
-/** Full standalone Lucky Charms port (5x3, 20 paylines, procedural 3D symbols & GUI HUD). */
+/** Full standalone Lucky Charms port (5x3, 20 paylines, procedural 3D symbols & HUD). */
 export const LuckyCharms: Story = {
   args: {
     config: LUCKY_CHARMS_CONFIG,

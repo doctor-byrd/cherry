@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { BabylonSlotMachine } from '../lib/babylon-slot-machine';
+import { Galacean3DSlotMachine } from '../lib/galacean-slot-machine';
 import { LUCKY_CHARMS_CONFIG } from '../lib/lucky-charms.config';
 import type { SlotEngineEvents, SlotMachineConfig } from '../lib/slot-types';
 
@@ -18,31 +18,60 @@ export function SlotCanvas({
   className,
   style,
 }: SlotCanvasProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    if (!canvasRef.current) return;
-    const machine = new BabylonSlotMachine({
-      canvas: canvasRef.current,
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    let machineInstance: Galacean3DSlotMachine | null = null;
+    let disposed = false;
+
+    void Galacean3DSlotMachine.create({
+      canvas,
+      uiContainer: container,
       config,
       seed,
       onSoundCue,
+    }).then((machine) => {
+      if (disposed) {
+        machine.dispose();
+        return;
+      }
+      machineInstance = machine;
     });
-    return () => machine.dispose();
+
+    return () => {
+      disposed = true;
+      machineInstance?.dispose();
+      machineInstance = null;
+    };
   }, [config, seed, onSoundCue]);
 
   return (
-    <canvas
-      ref={canvasRef}
+    <div
+      ref={containerRef}
       className={className}
       style={{
+        position: 'relative',
         width: '100%',
         height: '100vh',
-        display: 'block',
-        outline: 'none',
+        overflow: 'hidden',
         ...style,
       }}
-    />
+    >
+      <canvas
+        ref={canvasRef}
+        style={{
+          width: '100%',
+          height: '100%',
+          display: 'block',
+          outline: 'none',
+        }}
+      />
+    </div>
   );
 }
 
