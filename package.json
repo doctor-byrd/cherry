@@ -76,11 +76,6 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1145.0",
     "@aws-sdk/s3-request-presigner": "^3.1145.0",
-    "@babylonjs/core": "~9.38.1",
-    "@babylonjs/gui": "~9.38.1",
-    "@babylonjs/loaders": "~9.38.1",
-    "@babylonjs/materials": "~9.38.1",
-    "@babylonjs/react-native": "~2.0.8",
     "@binyyds/lmsr-calculator": "^1.0.9",
     "@chakra-ui/react": "^3.36.1",
     "@emotion/react": "^11.14.0",
