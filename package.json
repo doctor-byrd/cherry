@@ -89,6 +89,10 @@
     "@expo/metro": "~56.0.0",
     "@expo/metro-runtime": "~56.0.14",
     "@expo/vector-icons": "~15.1.0",
+    "@galacean/effects": "^2.11.1",
+    "@galacean/engine": "^1.6.14",
+    "@galacean/engine-physics-lite": "^1.6.14",
+    "@galacean/engine-ui": "^1.6.14",
     "@nestjs/bullmq": "^11.0.5",
     "@nestjs/common": "^11.0.0",
     "@nestjs/config": "^4.0.4",
@@ -117,6 +121,7 @@
     "@tanstack/react-store": "^0.11.1",
     "@tanstack/react-table": "^9.1.2",
     "@tanstack/react-virtual": "^3.14.9",
+    "@tweakpane/plugin-essentials": "^0.2.1",
     "@types/three": "^0.186.0",
     "axios": "^1.19.0",
     "bcryptjs": "^3.0.3",
@@ -169,6 +174,7 @@
     "socket.io-client": "^4.8.3",
     "tailwind-merge": "^2.2.1",
     "tailwindcss": "^3.4.19",
+    "tweakpane": "^4.0.5",
     "typeorm": "^1.1.0",
     "zod": "^4.4.3"
   }
